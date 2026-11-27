@@ -38,10 +38,18 @@ into a state is not redefined here: feed the row through
 evidence_states.derive_rna_support() with the production ranking profile, the
 same call arm A uses.
 
+Annotation: pass --gtf more than once to merge releases in priority order.
+The candidate peptides can come from several releases, and on the H2009 set no
+single local annotation covers all of them (GENCODE v49 732/735, the
+reconstruction's CTAT annotation 710/735, union 735/735).  First file wins for
+a transcript present in several; differing chains are counted as conflicts in
+the run summary rather than silently overwritten, and cache reuse is refused
+when the input files change.
+
 Usage
   PYTHONPATH=<repo>/src python3 scripts/rna_isoform_evidence_pysam.py \
       --somatic-vcf somatic.vcf --rna-bam rna.sorted.bam \
-      --gtf gencode.v49.annotation.gtf.gz \
+      --gtf reconstruction_ref_annot.gtf --gtf gencode.v49.annotation.gtf.gz \
       [--transcripts candidate_tx.txt] [--exon-cache tx_exons.tsv] \
       --output-tsv rna_isoform_counts.tsv [--reads-tsv rna_isoform_reads.tsv]
 """
@@ -79,8 +87,12 @@ def parse_args() -> argparse.Namespace:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--somatic-vcf", type=Path, required=True)
     p.add_argument("--rna-bam", type=Path, required=True)
-    p.add_argument("--gtf", type=Path, required=True,
-                   help="GTF(.gz) giving exon structure; ignored with --exon-cache")
+    p.add_argument("--gtf", type=Path, action="append", required=True,
+                   help="GTF(.gz) giving exon structure; repeat to merge "
+                        "annotations in priority order (first wins when a "
+                        "transcript appears in more than one; conflicts are "
+                        "counted, never silently overwritten). Ignored with "
+                        "--exon-cache.")
     p.add_argument("--transcripts", type=Path,
                    help="candidate transcript ids, one per line (version suffix "
                         "optional). Only these get rows, but ALL annotated "
@@ -141,22 +153,60 @@ def exons_from_gtf(gtf: Path, contigs: set[str]) -> dict[str, dict]:
     return chains
 
 
-def load_or_build_exons(args, contigs: set[str]) -> dict[str, dict]:
-    if args.exon_cache and args.exon_cache.is_file():
-        chains: dict[str, dict] = {}
-        with open(args.exon_cache) as fh:
-            for row in csv.DictReader(fh, delimiter="\t"):
-                if row["contig"] not in contigs:
-                    continue
-                entry = chains.setdefault(row["transcript"],
-                                          {"contig": row["contig"], "exons": []})
-                entry["exons"].append((int(row["start"]), int(row["end"])))
-        for entry in chains.values():
-            entry["exons"].sort()
-        print(f"exon cache reused: transcripts={len(chains)}", flush=True)
-        return chains
+def merge_gtfs(paths: list[Path], contigs: set[str]) -> tuple[dict[str, dict], list[dict]]:
+    """Priority-ordered merge: first file wins per transcript.
 
-    chains = exons_from_gtf(args.gtf, contigs)
+    The candidate peptides come from more than one annotation release, and no
+    single local annotation contains all of them (measured on the H2009 set:
+    GENCODE v49 has 732/735, the reconstruction's CTAT annotation 710/735,
+    union 735/735).  Merging is therefore necessary - and must be explicit:
+    a transcript present in several files with different exon chains is a
+    conflict, counted and reported, with the first file's chain used.
+    """
+    chains: dict[str, dict] = {}
+    stats: list[dict] = []
+    for path in paths:
+        parsed = exons_from_gtf(path, contigs)
+        added = conflict = confirmed = 0
+        for tx, entry in parsed.items():
+            if tx not in chains:
+                chains[tx] = entry
+                added += 1
+            elif chains[tx]["exons"] == entry["exons"]:
+                confirmed += 1
+            else:
+                conflict += 1
+        stats.append({"file": str(path), "transcripts": len(parsed),
+                      "added": added, "identical_to_earlier": confirmed,
+                      "conflicting_chain_kept_first": conflict})
+        print(f"gtf {path}: transcripts={len(parsed)} added={added} "
+              f"identical={confirmed} conflicts={conflict}", flush=True)
+    print(f"merged transcripts={len(chains)}", flush=True)
+    return chains, stats
+
+
+def load_or_build_exons(args, contigs: set[str]) -> tuple[dict[str, dict], list[dict]]:
+    if args.exon_cache and args.exon_cache.is_file():
+        meta = args.exon_cache.with_suffix(".inputs.json")
+        want = [{"path": str(p), "size": p.stat().st_size} for p in args.gtf]
+        if meta.is_file() and json.loads(meta.read_text()) == want:
+            chains: dict[str, dict] = {}
+            with open(args.exon_cache) as fh:
+                for row in csv.DictReader(fh, delimiter="\t"):
+                    if row["contig"] not in contigs:
+                        continue
+                    entry = chains.setdefault(row["transcript"],
+                                              {"contig": row["contig"], "exons": []})
+                    entry["exons"].append((int(row["start"]), int(row["end"])))
+            for entry in chains.values():
+                entry["exons"].sort()
+            print(f"exon cache reused: transcripts={len(chains)}", flush=True)
+            return chains, [{"file": "cache", "transcripts": len(chains),
+                             "added": len(chains), "identical_to_earlier": 0,
+                             "conflicting_chain_kept_first": 0}]
+        print(f"exon cache stale vs {len(want)} gtf input(s); rebuilding", flush=True)
+
+    chains, stats = merge_gtfs(args.gtf, contigs)
     if args.exon_cache:
         args.exon_cache.parent.mkdir(parents=True, exist_ok=True)
         with open(args.exon_cache, "w", newline="") as fh:
@@ -165,8 +215,10 @@ def load_or_build_exons(args, contigs: set[str]) -> dict[str, dict]:
             for tx in sorted(chains):
                 for s, e in chains[tx]["exons"]:
                     w.writerow([tx, chains[tx]["contig"], s, e])
+        args.exon_cache.with_suffix(".inputs.json").write_text(
+            json.dumps([{"path": str(p), "size": p.stat().st_size} for p in args.gtf]))
         print(f"exon cache written: {args.exon_cache}", flush=True)
-    return chains
+    return chains, stats
 
 
 def tx_introns(exons):
@@ -212,7 +264,7 @@ def main() -> None:
     print(f"build_check={build_status} {build_detail}", flush=True)
     references = set(bam.references)
     contig_map = {c: COUNTER.normalize_chrom(c, references) for c in vcf_contigs}
-    chains = load_or_build_exons(args, {c for c in contig_map.values() if c})
+    chains, gtf_stats = load_or_build_exons(args, {c for c in contig_map.values() if c})
 
     rows: list[dict[str, str]] = []
     read_rows: list[dict[str, str]] = []
@@ -364,10 +416,15 @@ def main() -> None:
             w.writerows(read_rows)
 
     alt_rows = [r for r in read_rows if r["allele"] == "ALT"]
+    reported_tx = {r["transcript"] for r in rows} - {"NA"}
     print(json.dumps({
         "sites": len(sites),
         "allele_transcript_rows": len(rows),
         "sites_without_any_exonic_transcript": unannotated_sites,
+        "annotation": gtf_stats,
+        "candidates_requested": len(wanted),
+        "candidates_unresolved": sorted(wanted - set(chains)) if wanted else [],
+        "transcripts_reported": len(reported_tx),
         "alt_reads": len(alt_rows),
         "alt_reads_unique": sum(1 for r in alt_rows if r["assignment"] == "unique"),
         "alt_reads_multi": sum(1 for r in alt_rows if r["assignment"] == "multi_isoform"),

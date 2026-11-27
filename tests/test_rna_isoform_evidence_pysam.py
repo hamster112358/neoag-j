@@ -34,10 +34,12 @@ Control site chr1:4050 sits in ENST3's first exon with zero read coverage:
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 import pysam
@@ -49,6 +51,12 @@ COUNTER = REPO / "scripts" / "rna_allele_counts_pysam.py"
 sys.path.insert(0, str(REPO / "src"))
 from neoag.evidence_states import derive_rna_support  # noqa: E402
 from neoag.adapters.rna_vaf import load_rna_vaf_support, choose_rna_vaf_support  # noqa: E402
+
+spec = importlib.util.spec_from_file_location(
+    "iso_script", REPO / "scripts" / "rna_isoform_evidence_pysam.py")
+ISO = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ISO)
+load_or_build_exons = ISO.load_or_build_exons
 
 RULES = {"rna": {"snv_min_alt_reads": 3, "snv_min_vaf": 0.02,
                  "snv_min_evaluable_depth": 10}}
@@ -257,16 +265,35 @@ def test_read_level_assignment_classes(res):
     assert set(multi["compatible_transcripts"].split(";")) == {"ENST1", "ENST2"}
 
 
+def test_merged_annotation_first_file_wins(res, tmp_path):
+    tmp = Path(tmp_path)
+    """Second --gtf only fills gaps; a conflicting ENST1 chain must not be used."""
+    alt_gtf = tmp / "mini_alt.gtf"
+    with open(alt_gtf, "w") as fh:
+        fh.write("##description: conflicting release\n")
+        for s, e in [(999, 1099), (2499, 2599), (2999, 3099)]:   # ENST1 3 exons here
+            fh.write(f"chr1\ttest\texon\t{s + 1}\t{e}\t.\t+\t.\t"
+                     f'gene_id "G1"; transcript_id "ENST1.1";\n')
+    ns = types.SimpleNamespace(
+        gtf=[tmp / "mini.gtf", alt_gtf], exon_cache=tmp / "cache.tsv")
+    chains, stats = load_or_build_exons(ns, {"chr1"})
+    assert stats[1]["conflicting_chain_kept_first"] == 1
+    assert chains["ENST1"]["exons"] == T1_EXONS   # first file's chain survived
+    assert len(chains) == 3      # the second file added nothing new
+
+
 if __name__ == "__main__":
     # stdlib runner: pytest is not installed in the neoag-tools env, and this
     # check must stay runnable there beside pysam.
+    import inspect
+
     res = _results(Path(tempfile.mkdtemp(prefix="isoform_ka_")))
     failures = 0
     checks = [(name, fn) for name, fn in sorted(globals().items())
               if name.startswith("test_") and callable(fn)]
     for name, fn in checks:
         try:
-            fn(res)
+            fn(res, res["tmp"]) if len(inspect.signature(fn).parameters) == 2 else fn(res)
             print(f"PASS {name}")
         except Exception as exc:  # noqa: BLE001
             failures += 1

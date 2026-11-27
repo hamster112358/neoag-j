@@ -20,7 +20,8 @@ D02=${D02:-/data2/caojingqi/audit_round2_20261120/DNA_02_PEPTIDE_RECONSTRUCTION}
 BAM=${BAM:-$ALN/rna.sorted.bam}
 VCF=${VCF:-$D02/work/h2009_head2head/input/h2009_coding_universe.vcf}
 PEPTIDES=${PEPTIDES:-$D02/work/h2009_head2head/out/neoag/peptides.tsv}
-GTF=${GTF:-/data1/neoag/references/data/rna/gencode_v49/gencode.v49.annotation.gtf.gz}
+GTF_CTAT=${GTF_CTAT:-/data1/neoag/references/data/ref/ctat/current/ctat_genome_lib_build_dir/ref_annot.gtf}
+GTF_V49=${GTF_V49:-/data1/neoag/references/data/rna/gencode_v49/gencode.v49.annotation.gtf.gz}
 RULES=${RULES:-$DEV/configs/ranking/sarcoma_evidence_consensus_v3_source_chain.toml}
 
 PY_TOOLS=${PY_TOOLS:-/data1/neoag/miniforge3/envs/neoag-tools/bin/python3}
@@ -28,7 +29,7 @@ OUT=${OUT:-$ALN/isoform_ab}
 EXON_CACHE=$OUT/tx_exons.tsv
 THREADS=${THREADS:-32}
 
-for f in "$BAM" "$VCF" "$PEPTIDES" "$GTF" "$RULES"; do
+for f in "$BAM" "$VCF" "$PEPTIDES" "$GTF_CTAT" "$GTF_V49" "$RULES"; do
     [ -f "$f" ] || { echo "missing input $f" >&2; exit 1; }
 done
 [ -f "$BAM.bai" ] || "$PY_TOOLS" -c "import pysam; pysam.index('$BAM')"
@@ -68,7 +69,8 @@ echo "arm B: isoform counter on $(wc -l < "$TX_LIST") candidate transcripts"
 if [ ! -f "$ARM_B" ]; then
     /usr/bin/time -v -o "$OUT/time_b.txt" \
         "$PY_TOOLS" "$DEV/scripts/rna_isoform_evidence_pysam.py" \
-        --somatic-vcf "$VCF" --rna-bam "$BAM" --gtf "$GTF" \
+        --somatic-vcf "$VCF" --rna-bam "$BAM" \
+        --gtf "$GTF_CTAT" --gtf "$GTF_V49" \
         --transcripts "$TX_LIST" --exon-cache "$EXON_CACHE" \
         --output-tsv "$ARM_B" --reads-tsv "$READS" \
         --expected-build GRCh38 > "$OUT/counts_b.log" 2>&1
