@@ -89,4 +89,11 @@ echo "arm C: paired comparison"
     --reads "$READS" \
     --outdir "$OUT/ab" > "$OUT/ab.log" 2>&1
 tail -40 "$OUT/ab.log"
+
+# ---- stage D: the results file, every number computed from stage A-C outputs
+REPORT=${REPORT:-$OUT/ISO01_ISOFORM_RNA_RESULTS.md}
+echo "arm D: results report -> $REPORT"
+"$PY_TOOLS" "$DEV/benchmarks/isoform_rna_evidence/make_iso01_report.py" \
+    --abdir "$OUT/ab" --isoform "$ARM_B" --reads "$READS" --cost "$COST" \
+    --out "$REPORT" --run-date "$(date -I)" | tee "$OUT/report.log"
 echo "done: $OUT"
