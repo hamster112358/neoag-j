@@ -247,8 +247,10 @@ def main(argv=None) -> int:
         read_level = {
             "alt_reads": len(alts),
             "unique": len(uni),
-            "unique_with_junction": sum(1 for r in uni if int(r.get("n_gaps") or 0) >= 1),
-            "unique_without_junction": sum(1 for r in uni if int(r.get("n_gaps") or 0) == 0),
+            "unique_with_junction": sum(1 for r in uni
+                                        if int(r.get("n_junctions") or r.get("n_gaps") or 0) >= 1),
+            "unique_without_junction": sum(1 for r in uni
+                                           if int(r.get("n_junctions") or r.get("n_gaps") or 0) == 0),
             "multi_isoform": sum(1 for r in alts if r.get("assignment") == "multi_isoform"),
             "unassignable": sum(1 for r in alts if r.get("assignment") == "unassignable"),
             # arm A credits each mutant read to every transcript exonic at the

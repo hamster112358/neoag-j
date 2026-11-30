@@ -79,8 +79,8 @@ def main(argv=None):
     # ---- M1: read assignment -------------------------------------------------
     alt_reads = [r for r in reads if r.get("allele") == "ALT"]
     unique = [r for r in alt_reads if r.get("assignment") == "unique"]
-    uni_j = [r for r in unique if ival(r.get("n_gaps")) >= 1]
-    uni_nj = [r for r in unique if ival(r.get("n_gaps")) == 0]
+    uni_j = [r for r in unique if ival(r.get("n_junctions") or r.get("n_gaps")) >= 1]
+    uni_nj = [r for r in unique if ival(r.get("n_junctions") or r.get("n_gaps")) == 0]
     multi = [r for r in alt_reads if r.get("assignment") == "multi_isoform"]
     unasg = [r for r in alt_reads if r.get("assignment") == "unassignable"]
     exonic = {}

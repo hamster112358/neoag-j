@@ -282,6 +282,44 @@ def test_merged_annotation_first_file_wins(res, tmp_path):
     assert len(chains) == 3      # the second file added nothing new
 
 
+def test_short_alignment_gap_is_not_a_splice_junction(res):
+    """A 1-29 bp D inside an exon is an indel, not an intron.
+
+    Real long reads carry such gaps (chr1:1313843 example: 834M4I211M1D657M1D
+    331M1I129M1D1095M1279N381M).  Before the fix each one was required to sit
+    inside a transcript intron, which no 1 bp D can, so 70.8% of mutant reads
+    at that locus were called unassignable.
+    """
+    exons = [(999, 1099), (2999, 3099)]                    # one isoform: exon1, exon3
+    blocks = ((999, 1060), (1062, 1099), (2999, 3099))     # 2 bp D inside exon 1
+    assert ISO.compatible(blocks, ANCHOR0, exons, 30) is True
+    # with the merge disabled the same read is (wrongly) unavoidable-unassignable
+    assert ISO.compatible(blocks, ANCHOR0, exons, 1) is False
+    # a >=30 bp gap inside the exon is still treated as a junction
+    assert ISO.compatible(((999, 1049), (1079, 1099), (2999, 3099)),
+                          ANCHOR0, exons, 30) is False
+    assert ISO.merge_short_gaps(blocks, 30) == ((999, 1099), (2999, 3099))
+
+
+def test_exonic_but_no_candidate_is_labelled(res):
+    """Anchor exonic in annotated transcripts but in no candidate transcript."""
+    tmp = res["tmp"]
+    cand = tmp / "cand_only_enst3.txt"
+    cand.write_text("ENST3\n")
+    out = tmp / "iso_nocand.tsv"
+    subprocess.run([sys.executable, str(SCRIPT), "--somatic-vcf", str(res["fx"]["vcf"]),
+                    "--rna-bam", str(res["fx"]["bam"]), "--gtf", str(res["fx"]["gtf"]),
+                    "--transcripts", str(cand),
+                    "--output-tsv", str(out), "--expected-build", "GRCh38"],
+                   check=True, capture_output=True)
+    rows = {r["pos"]: r for r in csv.DictReader(open(out), delimiter="\t")}
+    r = rows["1050"]
+    assert r["count_status"] == "NO_CANDIDATE_TX_AT_ANCHOR"
+    assert r["n_tx_exonic_at_anchor"] == "2"     # ENST1 and ENST2 are exonic there
+    assert "candidate transcripts" in r["tx_error"]
+    assert rows["4050"]["count_status"] == "ASSESSED"   # ENST3 is a candidate there
+
+
 if __name__ == "__main__":
     # stdlib runner: pytest is not installed in the neoag-tools env, and this
     # check must stay runnable there beside pysam.

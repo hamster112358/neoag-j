@@ -21,7 +21,10 @@ read supports a transcript only when BOTH hold:
   2. its splice chain is compatible with that transcript's exon structure:
      the anchor lies in a transcript exon and inside a read block, every read
      intron falls inside a single transcript intron, and no read block
-     overlaps a transcript intron.
+     overlaps a transcript intron.  Reference gaps shorter than
+     --min-junction-len (default 30 bp) are alignment indels rather than
+     splice junctions and are merged into the surrounding read block first,
+     so a 1 bp D inside an exon cannot demand a 1 bp transcript intron.
 
 Mutant reads are then reported, never guessed:
 
@@ -106,6 +109,11 @@ def parse_args() -> argparse.Namespace:
                         "compatible transcripts, assignment class")
     p.add_argument("--min-mapq", type=int, default=20)
     p.add_argument("--min-baseq", type=int, default=13)
+    p.add_argument("--min-junction-len", type=int, default=30,
+                   help="reference gaps shorter than this are alignment indels, "
+                        "not splice junctions, and are merged into the read "
+                        "block (default 30; 99.98%% of annotated introns are "
+                        ">=30 bp)")
     p.add_argument("--expected-build", default="",
                    help="same guard as the deployed counter (review C3-01)")
     p.add_argument("--allow-build-mismatch", action="store_true")
@@ -227,8 +235,32 @@ def tx_introns(exons):
             yield (a_end, b_start)
 
 
-def compatible(blocks, anchor0: int, exons) -> bool:
+def merge_short_gaps(blocks, min_junction: int):
+    """Collapse reference gaps shorter than a splice junction into one block.
+
+    Long-read CIGARs carry 1-30 bp D/I operations and get_blocks() splits the
+    read at every one of them (measured example at chr1:1313843:
+    834M4I211M1D657M1D331M1I129M1D1095M1279N381M -> 7 blocks, 6 "gaps", of
+    which only the 1279 bp one is a junction).  Treated as introns they would
+    each require a 1 bp to 30 bp transcript intron; the merged annotation has
+    690 introns <30 bp out of 3,156,600 (0.02%) and those are annotation
+    artefacts.  Only gaps that can be splice junctions separate exonic
+    segments.
+    """
+    if not blocks:
+        return blocks
+    merged = [list(blocks[0])]
+    for s, e in blocks[1:]:
+        if s - merged[-1][1] < min_junction:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return tuple((s, e) for s, e in merged)
+
+
+def compatible(blocks, anchor0: int, exons, min_junction: int) -> bool:
     """Can this read's splice chain be produced by this transcript?"""
+    blocks = merge_short_gaps(blocks, min_junction)
     if not any(s <= anchor0 < e for s, e in blocks):
         return False
     if not any(s <= anchor0 < e for s, e in exons):
@@ -334,13 +366,17 @@ def main() -> None:
             compat: dict[str, list[str]] = defaultdict(list)
             for name, _obs, blocks in alt_reads:
                 hits = [tx for tx in exonic
-                        if compatible(blocks, anchor0, chains[tx]["exons"])]
+                        if compatible(blocks, anchor0, chains[tx]["exons"],
+                                      args.min_junction_len)]
                 for tx in hits:
                     compat[tx].append(name)
                 read_rows.append({
                     "chrom": chrom, "pos": pos, "ref": ref, "alt": alt,
                     "read_name": name, "allele": "ALT",
                     "n_blocks": len(blocks), "n_gaps": max(0, len(blocks) - 1),
+                    "n_junctions": sum(1 for (_s1, e1), (s2, _e2)
+                                       in zip(blocks, blocks[1:])
+                                       if s2 - e1 >= args.min_junction_len),
                     "n_tx_compatible": len(hits),
                     "assignment": ("unique" if len(hits) == 1
                                    else "multi_isoform" if hits else "unassignable"),
@@ -351,24 +387,43 @@ def main() -> None:
                     "chrom": chrom, "pos": pos, "ref": ref, "alt": alt,
                     "read_name": name, "allele": "REF" if obs == -1 else "OTHER",
                     "n_blocks": len(blocks), "n_gaps": max(0, len(blocks) - 1),
+                    "n_junctions": sum(1 for (_s1, e1), (s2, _e2)
+                                       in zip(blocks, blocks[1:])
+                                       if s2 - e1 >= args.min_junction_len),
                     "n_tx_compatible": "", "assignment": "not_applicable",
                     "compatible_transcripts": "",
                 })
 
             for tx in (listed or ["NA"]):
                 if tx == "NA":
-                    row = blank_row(chrom, pos, ref, alt, "NA", kind,
-                                    "NO_TRANSCRIPT_ANNOTATION",
-                                    "no annotated transcript exon contains the anchor")
+                    # Two different situations reach here and must not share a
+                    # label: the anchor can be intronic in every annotated
+                    # transcript, or exonic in many of them while none of them
+                    # is a candidate.  The second one is the ordinary case for
+                    # a variant whose peptides were built on another gene's
+                    # transcript, and reporting it as "no annotation" hides
+                    # 456/1331 sites' real state.
+                    no_annotation = not exonic
+                    row = blank_row(
+                        chrom, pos, ref, alt, "NA", kind,
+                        "NO_TRANSCRIPT_ANNOTATION" if no_annotation
+                        else "NO_CANDIDATE_TX_AT_ANCHOR",
+                        ("no annotated transcript exon contains the anchor"
+                         if no_annotation else
+                         "anchor is exonic in annotated transcripts, but in "
+                         "none of the candidate transcripts"))
                     row.update({"alt_reads_total": len(alt_reads),
-                                "n_tx_exonic_at_anchor": 0, "n_tx_reported": 0})
+                                "n_tx_exonic_at_anchor": len(exonic),
+                                "n_tx_reported": 0})
                     rows.append(row)
                     continue
                 exons = chains[tx]["exons"]
                 tx_alt_names = compat.get(tx, [])
                 tx_alt = len(tx_alt_names)
-                tx_ref = sum(1 for n, o, b in ref_reads if compatible(b, anchor0, exons))
-                tx_other = sum(1 for n, o, b in other_reads if compatible(b, anchor0, exons))
+                tx_ref = sum(1 for n, o, b in ref_reads
+                             if compatible(b, anchor0, exons, args.min_junction_len))
+                tx_other = sum(1 for n, o, b in other_reads
+                               if compatible(b, anchor0, exons, args.min_junction_len))
                 depth = tx_alt + tx_ref + tx_other
                 assigned_any = {n for names in compat.values() for n in names}
                 rows.append({
@@ -430,6 +485,7 @@ def main() -> None:
         "alt_reads_multi": sum(1 for r in alt_rows if r["assignment"] == "multi_isoform"),
         "alt_reads_unassignable": sum(1 for r in alt_rows
                                       if r["assignment"] == "unassignable"),
+        "min_junction_len": args.min_junction_len,
         "build_check": build_status,
     }, indent=2))
 
