@@ -1989,6 +1989,12 @@ def build_parser():
         for k, v in outs.items(): print(f"  {k}: {v}")
     oaudit.set_defaults(func=_cmd_controlled_execution_release_audit)
 
+    # DNA-02 reconstruction (neoepiscope / selective haplotyping / enhanced
+    # Isovar / RNA evidence).  Separate module: the original constructor and
+    # the scoring path are untouched.
+    from .reconstruction.cli import register_reconstruction_commands
+    register_reconstruction_commands(sub)
+
     return p
 
 def main(argv=None):

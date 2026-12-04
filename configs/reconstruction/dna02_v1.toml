@@ -1,0 +1,74 @@
+# DNA-02 reconstruction configuration (v1).
+#
+# Selection, not replacement: the original peptide constructor stays the
+# production default.  A run opts into the DNA-02 configuration by pointing
+# [inputs].raw_events / [inputs].raw_peptides at the reconstruction output,
+# which the pipeline already honours (see src/neoag/pipeline.py).
+#
+# Everything under [thresholds] is a documented, validated setting of the
+# DNA-02 audit; changing a value is a deliberate act, not a hidden default.
+
+[constructor]
+# original          extract-variant-peptides (production default)
+# reconstruction    DNA-02 improved configuration (this package)
+# both              original plus reconstruction as a separate candidate arm
+mode = "original"
+
+# The original constructor stays selectable as fallback whenever
+# mode = "reconstruction" or "both".
+original_fallback = true
+
+[rna]
+# Reference builder protocol: DNA02_PROTOCOL_REVISED_2026-12-01
+seed = 20261201
+min_mapq = 20
+min_bq = 20
+min_junction = 30
+support_min = 3
+split_min = 6
+max_tx_per_mol = 8
+flank = 24
+
+[phase]
+# Selective haplotyping: HP tags only read-resolved cis pairs.
+tagged_pairs = "cis"
+untagged = "trans_unphased_explicit"   # unresolved pairs are recorded, never forced
+
+[isovar]
+route = "protein-sequences"           # standard route; `run` is available, never mandatory
+min_mapping_quality = 20
+drop_secondary_alignments = true
+max_protein_sequences_per_variant = 0  # unlimited
+support_floors = [3, 5]                 # 3 = default admission floor
+default_floor = 3
+sharding = "workload"                  # ALT-molecule estimate, LPT bin packing
+n_shards = 8
+max_variants_per_shard = 250
+concurrency = 1                        # resource-adaptive: 1 = sequential
+mem_cap_gb = 170.0
+reserve_gb = 60
+
+[evidence]
+# Peptide-specific RNA evidence: annotation only, never a ranking input.
+molecule_scope = "all"                 # production: all qualified molecules
+direct_strong = 5
+direct_supported = 3
+assembly_min_depth = 3
+min_overlap_nt = 15
+partial_min_molecules = 3
+partial_min_coverage = 0.6
+mutation_min_alt = 3
+alternative_min_molecules = 3
+max_ref_molecules_per_variant = 400
+
+[candidate]
+# Combined candidate identity: (vid, peptide) with per-source provenance.
+dedup_key = ["vid", "mutant_peptide"]
+provenance = ["constructor", "variant", "sequence", "transcript", "haplotype"]
+
+[peptide_lengths]
+mhci = [8, 9, 10, 11]
+mhcii = [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+# Long-peptide capability (13-25) stays selectable; the DNA-02 downstream
+# focus is 8-11 aa, which is what the MHC-I predictors consume.
+focus = "mhci"

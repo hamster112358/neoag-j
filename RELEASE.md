@@ -1,3 +1,70 @@
+# NeoAg Event Pipeline — DNA-02 peptide reconstruction integration (2026-12-04)
+
+- Milestone tag: `dna02-integrated-v1`
+- Package version: unchanged at `0.5.2` (additive: no interface or scoring change)
+- Scope: the accepted DNA-02 reconstruction improvements become selectable
+  constructors beside the original one.  DNA-02 remains scientifically closed;
+  its protocol, evaluation and conclusions live in the audit repository
+  (`DNA_02_PEPTIDE_RECONSTRUCTION`), not here.
+
+## Added
+
+- `src/neoag/reconstruction/` — neoepiscope driver, selective HP haplotyping
+  (read-resolved cis pairs only; trans and unphased pairs stay explicit),
+  enhanced Isovar runner (`protein-sequences` route, MAPQ >= 20, secondary
+  alignments dropped, unlimited protein sequences per variant, support floors
+  3 and 5 with 3 as default, workload-packed sharding with resource admission),
+  Isovar k-mer extraction, union + dedup keyed by `(vid, peptide)` with
+  per-source provenance, and the RNA-evidence profile as annotation.
+- `adapt-reconstruction` and seven sibling CLI subcommands; combined rows enter
+  `raw_events` / `raw_peptides` through the original adapter functions.
+- `configs/reconstruction/dna02_v1.toml` — every threshold with its value and
+  role; `[constructor] mode = "original"` is the default and
+  `original_fallback = true`.
+- `docs/DNA02_RECONSTRUCTION.md` — constructors, WT/ambiguity rules, provenance
+  columns, configuration, and what is deliberately not integrated.
+- `tests/test_reconstruction_dna02.py` — 33 acceptance tests (31 without
+  pysam; selective
+  phasing, union equivalence and provenance, sharding partition, credential
+  scrubbing, WT derivation precedence, RNA evidence annotation, scoring
+  equivalence between the reconstruction and original constructor paths).
+
+## Unchanged by design
+
+- The original constructor stays the production default and the documented
+  fallback; `extract-variant-peptides` is untouched.
+- Scoring, APPM weights, composite formulas and the production ranking are
+  untouched.  The experimental DNA-02 RNA ranking is not integrated; RNA
+  evidence is annotation only and never excludes a candidate.
+- No whole-genome haplotyping and no mandatory Isovar `run` route.
+
+## Verification
+
+- `combine-reconstruction` on the H2009 inputs reproduces the audit's
+  `combined_enh_mhci.tsv` byte-for-byte: 46,929 rows, 1,016 variants,
+  sources `{neoepiscope: 22,492, both: 14,404, isovar: 10,033}`.
+- RNA evidence on a 7-variant / 146-candidate subset reproduces the audit
+  artifact cell for cell on all 50 shared columns when run with the
+  evaluation's `--molecule-scope train`; the production default
+  (`--molecule-scope all`) measures every qualified molecule
+  (`n_alt_molecules_measured == n_alt_molecules` on all rows), derives the WT
+  k-mer for 140/146 and records the remaining 6 as `SPAN_NOT_LOCATED`.
+- Test suite: 1,315 passed, 121 skipped, 2 failed.  Both failures predate this
+  milestone and are environmental: `test_easyquant_wrapper_emits_list_and_manifest`
+  fails identically on the audited baseline `588959f`, and
+  `test_tools_env_respects_external_tools_root` is tripped by the local,
+  untracked `conf/tools.env.local.sh` site overlay pointing at a second checkout.
+
+## Version relationships
+
+| Version | Commit / tag | Meaning |
+|---|---|---|
+| pre-audit NeoAG | `1cc4585` (`preaudit-baseline`) | upstream `open-neoag/neoag` main before the audit |
+| code-audited NeoAG | `588959f` (`audit-2026-11-accepted`) | accepted audit fixes; 39 audit commits, all ancestors |
+| DNA-02-improved NeoAG | this milestone (`dna02-integrated-v1`) | audited line + selectable DNA-02 reconstruction |
+
+---
+
 # NeoAg Event Pipeline v0.5.0 — Formal Splice Provenance Layer
 
 - Version: `v0.5.0`

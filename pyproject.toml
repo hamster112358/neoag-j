@@ -14,6 +14,7 @@ dependencies = ["huggingface-hub>=0.34,<2"]
 [project.optional-dependencies]
 test = ["pytest>=7", "pytest-timeout>=2.3"]
 agent-llm = ["litellm>=1.40", "langgraph>=0.2", "langchain-core>=0.2"]
+reconstruction = ["pysam>=0.22"]
 
 [project.scripts]
 neoag = "neoag.cli:main"
