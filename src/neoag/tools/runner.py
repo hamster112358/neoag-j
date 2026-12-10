@@ -701,7 +701,7 @@ def run_netmhcstabpan(ctx: RunContext, out_tsv: Path) -> Path:
     spec = TOOL_REGISTRY["netmhcstabpan"]
     if not ctx.raw_peptides:
         raise ValueError("netmhcstabpan requires raw_peptides.tsv")
-    pairs = unique_peptide_hla_pairs(ctx.raw_peptides)
+    pairs = unique_peptide_hla_pairs(ctx.raw_peptides, mhc_class="I")
     if not pairs:
         raise ValueError(f"netmhcstabpan: no peptide/HLA pairs in {ctx.raw_peptides}")
     out_tsv = out_tsv.resolve()
@@ -900,7 +900,7 @@ def run_netmhcpan(ctx: RunContext, out_xls: Path) -> Path:
         return out_xls
     if not ctx.raw_peptides:
         raise ValueError("netmhcpan requires raw_peptides.tsv")
-    pairs = unique_peptide_hla_pairs(ctx.raw_peptides)
+    pairs = unique_peptide_hla_pairs(ctx.raw_peptides, mhc_class="I")
     if not pairs:
         raise ValueError(f"netmhcpan: no peptide/HLA pairs in {ctx.raw_peptides}")
     out_xls = out_xls.resolve()
@@ -949,7 +949,7 @@ def run_mhcflurry(ctx: RunContext, out_csv: Path) -> Path:
         return out_csv
     if not ctx.raw_peptides:
         raise ValueError("mhcflurry requires raw_peptides.tsv")
-    pairs = unique_peptide_hla_pairs(ctx.raw_peptides)
+    pairs = unique_peptide_hla_pairs(ctx.raw_peptides, mhc_class="I")
     if not pairs:
         raise ValueError(f"mhcflurry: no peptide/HLA pairs in {ctx.raw_peptides}")
     work = (ctx.outdir / "tools" / "mhcflurry").resolve()
@@ -1376,7 +1376,7 @@ def run_prime(ctx: RunContext, out_tsv: Path) -> Path:
 
     if not ctx.raw_peptides:
         raise ValueError("prime requires raw_peptides.tsv")
-    pairs = unique_peptide_hla_pairs(ctx.raw_peptides)
+    pairs = unique_peptide_hla_pairs(ctx.raw_peptides, mhc_class="I")
     if not pairs:
         raise ValueError(f"prime: no peptide/HLA pairs in {ctx.raw_peptides}")
     out_tsv = out_tsv.resolve()
@@ -1482,7 +1482,7 @@ def run_bigmhc_im(ctx: RunContext, out_tsv: Path) -> Path:
 
     if not ctx.raw_peptides:
         raise ValueError("bigmhc_im requires raw_peptides.tsv")
-    pairs = unique_peptide_hla_pairs(ctx.raw_peptides)
+    pairs = unique_peptide_hla_pairs(ctx.raw_peptides, mhc_class="I")
     if not pairs:
         raise ValueError(f"bigmhc_im: no peptide/HLA pairs in {ctx.raw_peptides}")
     out_tsv = out_tsv.resolve()
@@ -1538,7 +1538,7 @@ def run_deepimmuno(ctx: RunContext, out_tsv: Path) -> Path:
 
     if not ctx.raw_peptides:
         raise ValueError("deepimmuno requires raw_peptides.tsv")
-    pairs = unique_peptide_hla_pairs(ctx.raw_peptides)
+    pairs = unique_peptide_hla_pairs(ctx.raw_peptides, mhc_class="I")
     if not pairs:
         raise ValueError(f"deepimmuno: no peptide/HLA pairs in {ctx.raw_peptides}")
     out_tsv = out_tsv.resolve()

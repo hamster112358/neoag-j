@@ -142,6 +142,14 @@ references:
     marker: .meta.json
     required: false
 
+  normal_readthrough:
+    path: ${OPEN_NEO_REFERENCE_ROOT}/data/fusion/normal_readthrough/normal_readthrough.tsv
+    source: Arriba blacklist v2.5.1 read_through regions mapped to GENCODE v49 flanking gene pairs
+    version: arriba_blacklist_v2.5.1_gencode_v49_2026-11-04
+    sha256: db5c90bc1ed131825a1a89c1e595fbb0b1359260df891f9a41fabd6161b5f75e
+    marker: .meta.json
+    required: false
+
   salmon_index:
     path: ${OPEN_NEO_REFERENCE_ROOT}/data/rna/gencode_v49/salmon_index
     source: GENCODE v49 transcriptome Salmon index

@@ -4,7 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONDA_CACHE="${EASYFUSE_NXF_CONDA_CACHEDIR:-${NXF_CONDA_CACHEDIR:-${ROOT}/work/.nextflow_conda}}"
 STAR_OVERRIDE="${NEOAG_FUSIONCATCHER_STAR:-${NEOAG_FUSIONCATCHER_STAR252:-}}"
-FUSIONCATCHER_REF="${NEOAG_FUSIONCATCHER_REF:-${ROOT}/../open-neo-deploy/refs/data/easyfuse/easyfuse_ref_v4/fusioncatcher_index}"
+# Reference resolution order: explicit override, then the site EasyFuse reference (the composed
+# bundle this deployment uses), then the open-neo-deploy layout the script was written for.
+FUSIONCATCHER_REF="${NEOAG_FUSIONCATCHER_REF:-}"
+if [[ -z "${FUSIONCATCHER_REF}" && -n "${NEOAG_EASYFUSE_REF:-}" ]]; then
+  FUSIONCATCHER_REF="${NEOAG_EASYFUSE_REF%/}/fusioncatcher_index"
+fi
+FUSIONCATCHER_REF="${FUSIONCATCHER_REF:-${ROOT}/../open-neo-deploy/refs/data/easyfuse/easyfuse_ref_v4/fusioncatcher_index}"
 
 echo "==> patch_easyfuse_fusioncatcher_compat $(date -Is)"
 
@@ -133,6 +139,19 @@ ensure_bowtie1_genome_index() {
   bowtie2_inspect="$(find_executable bowtie2-inspect || true)"
   if [[ -z "${bowtie_build}" || -z "${bowtie2_inspect}" ]]; then
     echo "WARN: cannot build FusionCatcher Bowtie1 genome_index; bowtie-build=${bowtie_build:-missing}, bowtie2-inspect=${bowtie2_inspect:-missing}" >&2
+    return 0
+  fi
+
+  # FusionCatcher >= 1.30 picks between its Bowtie2 and Bowtie1 genome indexes with the
+  # `bowtie123` flag it computes from `bowtie --version` (fusioncatcher.py).  Every bowtie
+  # release bioconda pairs with 1.33 (1.2.x, 1.3.0) makes that flag true - one clause even
+  # tests find("1.3.0"), whose -1 result is truthy in python2 - so the Bowtie1 index is never
+  # read and rebuilding it costs hours for an index the caller does not use.  Skip the build
+  # when the FusionCatcher that owns the bound bowtie-build carries that logic; force it with
+  # EASYFUSE_FC_BUILD_BOWTIE1=1 for callers that genuinely read Bowtie1 (e.g. the 1.00 package).
+  if [[ "${EASYFUSE_FC_BUILD_BOWTIE1:-0}" != "1" ]] \
+     && grep -q "bowtie123" "$(dirname "${bowtie_build}")/fusioncatcher.py" 2>/dev/null; then
+    echo "skip: FusionCatcher next to $(dirname "${bowtie_build}") selects its Bowtie2 index (bowtie123); Bowtie1 genome_index not needed (set EASYFUSE_FC_BUILD_BOWTIE1=1 to force)"
     return 0
   fi
 

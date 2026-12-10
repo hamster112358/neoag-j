@@ -420,6 +420,12 @@ fi
 # after it exists, regardless of which EasyFuse directory layout is in use.
 bash "${ROOT}/scripts/patch_easyfuse_fusioncatcher_compat.sh"
 
+# EasyFuse 2.2 parse_arriba.py drops every call when the STAR index is chr-prefixed (its
+# STAR-Fusion sibling strips the prefix), which silently removes the Arriba caller from the
+# merged table.  Idempotent, keeps parse_arriba.py.orig.  Nextflow does not hash EasyFuse/bin,
+# so an already-cached PARSE_ARRIBA task still serves its old table - see the patch header.
+bash "${ROOT}/scripts/patch_easyfuse_arriba_chr_prefix.sh"
+
 export PATH="$(echo "${PATH}" | tr ':' '\n' | grep -vE '/envs/neoag-tools/bin$|/tools/fusioncatcher/bin$' | paste -sd: -)"
 
 cd "${ROOT}/work"
@@ -437,14 +443,26 @@ fi
 
 run_nextflow() {
   if [[ "${EASYFUSE_LAYOUT}" == "module-native" ]]; then
+    # Site fix (2026-11-03): the deployed EasyFuse (module-native layout, revision
+    # 007589cb32) renamed its inputs - nextflow_schema.json now requires
+    # params.input / params.outdir / params.reference, so the legacy
+    # --input_files / --output flags fail nf-schema validation with
+    # "Missing required parameter(s): input, outdir". Only the flag names change.
+    # EASYFUSE_EXTRA_PARAMS (2026-11-03) lets the caller add nextflow params the wrapper does
+    # not model.  It is used for --custom_config_base, which pins EasyFuse's nf-core
+    # includeConfigs lookup to /data1/neoag/tools/nf-core-configs: EasyFuse resolves that
+    # include over raw.githubusercontent.com at config-parse time, an unreliable route from
+    # this host (it worked at 12:16 and failed at 14:23 the same day), and the failure aborts
+    # the run before any stage starts.  Word-splitting is intentional; keep the value to
+    # space-separated simple tokens.
     "${NEOAG_NEXTFLOW}" run "${NEOAG_EASYFUSE_HOME}/main.nf" \
       "${NXF_RESUME_ARGS[@]}" \
       -c "${ROOT}/conf/easyfuse.nextflow.config" \
       -profile conda \
       -w "${NXF_WORK}" \
-      --output "${OUT}" \
-      --input_files "${INPUT}" \
-      --reference "${REF}" </dev/null
+      --outdir "${OUT}" \
+      --input "${INPUT}" \
+      --reference "${REF}" ${EASYFUSE_EXTRA_PARAMS:-} </dev/null
   else
     "${NEOAG_NEXTFLOW}" run "${NEOAG_EASYFUSE_HOME}/main.nf" \
       "${NXF_RESUME_ARGS[@]}" \

@@ -2,17 +2,43 @@ from __future__ import annotations
 from pathlib import Path
 from ..utils import read_tsv, first, write_tsv
 from ..adapters.peptide_input import (
+    hla_allele_class,
     pair_key,
     unique_peptide_hla_pairs_from_table,
 )
 
 
-def unique_peptide_hla_pairs(raw_peptides_tsv: str | Path) -> list[tuple[str, str]]:
-    """Return unique (peptide, HLA) pairs from raw_peptides.tsv or flexible input tables."""
+def _pair_matches_class(hla: str, mhc_class: str | None) -> bool:
+    if not mhc_class:
+        return True
+    return hla_allele_class(hla) == mhc_class
+
+
+def unique_peptide_hla_pairs(
+    raw_peptides_tsv: str | Path, *, mhc_class: str | None = None
+) -> list[tuple[str, str]]:
+    """Return unique (peptide, HLA) pairs from raw_peptides.tsv or flexible input tables.
+
+    ``mhc_class`` optionally restricts the result to HLA class I or class II
+    alleles.  Class-I presentation predictors must pass ``mhc_class="I"``:
+    the DP/DQ/DR alleles carried in the typing panel are class-II background
+    evidence, and a class-I predictor rejects them outright.
+    """
     path = Path(raw_peptides_tsv)
     if not path.is_file():
         return []
 
+    if mhc_class:
+        return [
+            pair
+            for pair in _unique_peptide_hla_pairs_unfiltered(path)
+            if _pair_matches_class(pair[1], mhc_class)
+        ]
+
+    return _unique_peptide_hla_pairs_unfiltered(path)
+
+
+def _unique_peptide_hla_pairs_unfiltered(path: Path) -> list[tuple[str, str]]:
     # Standard pipeline output already uses peptide/hla_allele columns.
     rows = read_tsv(path)
     if rows and first(rows[0], ["peptide"], "") and first(rows[0], ["hla_allele", "HLA Allele"], ""):

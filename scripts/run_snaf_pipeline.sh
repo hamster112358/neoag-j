@@ -66,10 +66,17 @@ mkdir -p "$WORK/bam" "$OUT/assets"
 normalize_work_ownership() {
   # Older runs may have root-owned files because Docker used its default user.
   # Repair those files from inside the same image before the host resumes.
-  if find "$WORK" -maxdepth 4 ! -user "$(id -u)" -print -quit 2>/dev/null | grep -q .; then
-    docker run --rm -v "$WORK:/mnt" --entrypoint /bin/sh "$IMAGE" -c \
-      "chown -R $(id -u):$(id -g) /mnt 2>/dev/null || chmod -R a+rwX /mnt"
+  local foreign
+  foreign="$(find "$WORK" -maxdepth 4 ! -user "$(id -u)" -print -quit 2>/dev/null || true)"
+  [[ -n "$foreign" ]] || return 0
+  if ! command -v docker >/dev/null || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo "ERROR: $WORK contains files not owned by $(id -un) (first: $foreign) and no" >&2
+    echo "       AltAnalyze image is available to repair them; run chown on those paths" >&2
+    echo "       or use a fresh --outdir." >&2
+    exit 2
   fi
+  docker run --rm -v "$WORK:/mnt" --entrypoint /bin/sh "$IMAGE" -c \
+    "chown -R $(id -u):$(id -g) /mnt 2>/dev/null || chmod -R a+rwX /mnt"
 }
 
 provenance_symlink_bam() {
@@ -128,11 +135,28 @@ if [[ "$SKIP_ALTANALYZE" != "1" ]]; then
     echo "==> WARN: AltAnalyze docker rc=${aa_rc} (single-sample PSI/EventAnnotation often fails); continuing with counts.original.full"
   fi
 else
-  # Resume path: replace 0-byte leftovers with a real BAM symlink.
-  command -v docker >/dev/null || { echo "ERROR: docker is required to repair AltAnalyze work ownership" >&2; exit 2; }
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "ERROR: missing AltAnalyze image: $IMAGE" >&2; exit 2; }
+  # Resume / host route: counts.original.full.txt was produced outside a container
+  # (scripts/build_snaf_matrix_from_star_sj.py turns STAR SJ.out.tab into the same
+  # UID-keyed matrix), so no engine is required here.  normalize_work_ownership
+  # still guards against root-owned leftovers from an earlier container run.
   normalize_work_ownership
   provenance_symlink_bam
+  # Build the matrix here when nobody staged one, so the stage is usable with only
+  # SKIP_ALTANALYZE=1 in the environment (this host has no container engine).
+  if [[ ! -s "$FULL" || "$(wc -l < "$FULL")" -le 2 ]]; then
+    if [[ -z "$STAR_SJ" ]]; then
+      echo "ERROR: SKIP_ALTANALYZE is set, no counts matrix is staged and no SJ.out.tab" >&2
+      echo "       was found next to the BAM - pass --star-sj SJ.out.tab." >&2
+      exit 2
+    fi
+    EXON_TABLE="$DB/Alt91_db/Hs_Ensembl_exon_add_col.txt"
+    [[ -s "$EXON_TABLE" ]] || { echo "ERROR: missing Alt91 exon table: $EXON_TABLE" >&2; exit 2; }
+    echo "==> AltAnalyze skipped: building the junction matrix on the host from $STAR_SJ"
+    "$SNAF_PY" "$(cd "$(dirname "$0")" && pwd -P)/build_snaf_matrix_from_star_sj.py" \
+      --star-sj "$STAR_SJ" --exon-table "$EXON_TABLE" \
+      --control-h5ad "$DB/controls/GTEx_junction_counts.h5ad" \
+      --sample-id "$SAMPLE" --out "$FULL"
+  fi
 fi
 
 # Prefer full matrix. pruned is often header-only for a single sample (dPSI=0).
@@ -145,6 +169,8 @@ elif [[ -s "$ORIG" ]] && [[ "$(wc -l < "$ORIG")" -gt 2 ]]; then
   MATRIX="$ORIG"
 else
   echo "ERROR: no usable AltAnalyze counts matrix under $WORK/altanalyze_output/ExpressionInput" >&2
+  echo "       Without a container engine, build it on the host with" >&2
+  echo "       scripts/build_snaf_matrix_from_star_sj.py (--star-sj SJ.out.tab --out that file)." >&2
   ls -la "$WORK/altanalyze_output/ExpressionInput" 2>/dev/null || true
   exit 1
 fi
@@ -238,6 +264,10 @@ if df.empty:
     raise SystemExit(f"ERROR: matrix empty after filtering: {src}")
 
 coord_map = load_coord_map(orig_path)
+if not coord_map:
+    # Host-built matrices annotate every row id with "=chr:start-end", so the matrix
+    # itself is the coordinate source when AltAnalyze's counts.original.txt is absent.
+    coord_map = load_coord_map(src)
 n_in = len(df)
 n_star = n_no_coord = n_drop = 0
 star = load_star(star_path) if star_path else {}

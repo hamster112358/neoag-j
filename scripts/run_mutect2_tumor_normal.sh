@@ -24,7 +24,9 @@ mkdir -p "$OUTDIR"
 [[ -s "$NORMAL.bai" ]] || samtools index "$NORMAL"
 sample_name() {
   local bam="$1" sample=""
-  sample="$(samtools samples "$bam" 2>/dev/null | head -1 || true)"
+  # samtools >= 1.11 prints "<SM>\t<PATH>"; keep only the sample column or GATK
+  # receives "-tumor 'tumor\t/path/to.bam'" and aborts with "Sample ... is not in BAM header".
+  sample="$(samtools samples "$bam" 2>/dev/null | head -1 | cut -f1 || true)"
   if [[ -z "$sample" ]]; then
     sample="$(samtools view -H "$bam" | awk -F '\t' '$1 == "@RG" {for (i=2; i<=NF; i++) if ($i ~ /^SM:/) {sub(/^SM:/, "", $i); print $i}}' | sort -u | head -1)"
   fi
@@ -35,6 +37,10 @@ TUMOR_SAMPLE="$(sample_name "$TUMOR")"
 NORMAL_SAMPLE="$(sample_name "$NORMAL")"
 [[ "$TUMOR_SAMPLE" != "$NORMAL_SAMPLE" ]] || { echo "ERROR: tumor and normal BAM use the same SM value: $TUMOR_SAMPLE" >&2; exit 2; }
 EXTRA=()
+# Site: PairHMM threading knob (Mutect2 is single-threaded by default; genome-wide WGS is
+# the long pole). MUTECT2_THREADS=1 keeps upstream behaviour.
+MUTECT2_THREADS="${MUTECT2_THREADS:-1}"
+[[ "${MUTECT2_THREADS}" -gt 1 ]] && EXTRA+=(--native-pair-hmm-threads "${MUTECT2_THREADS}")
 [[ -n "$GERMLINE" ]] && EXTRA+=(--germline-resource "$GERMLINE")
 [[ -n "$PON" ]] && EXTRA+=(--panel-of-normals "$PON")
 RAW="$OUTDIR/somatic.raw.vcf.gz"
