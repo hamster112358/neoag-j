@@ -31,18 +31,83 @@ def open_text(path: Path) -> TextIO:
     return path.open(encoding="utf-8")
 
 
-def matched_normal_junctions(path: Path | None, candidates: set[str]) -> set[str]:
-    """Stream the normal catalog and retain only candidate exact matches."""
+def parse_junction(junction: str) -> tuple[str, int, int, str] | None:
+    """Parse chr:start:end:strand (colon) or chr:start-end:strand (dash) ids."""
+    parts = junction.split(":")
+    if len(parts) == 4:
+        chrom, start, end, strand = parts
+    elif len(parts) == 3 and "-" in parts[1]:
+        chrom, coords, strand = parts
+        start, _, end = coords.partition("-")
+    else:
+        return None
+    try:
+        return chrom, int(start), int(end), strand
+    except ValueError:
+        return None
+
+
+def junction_lookup_keys(junction: str) -> dict[str, str]:
+    """Map lookup keys for a candidate junction id to the convention label.
+
+    LeafCutter/SpliceMutr ids carry the outer-exon convention (intron
+    start-1 / end+1) with colons, while the NeoAg normal junction panel
+    stores 1-based closed intron coordinates with a dash separator
+    (chr:start-end:strand).  Converting a colon-form id to panel form is
+    start+1 / end-1, i.e. convert_interval(..., "splice_boundaries_1based")
+    in neoag/splice/coordinates.py, which stays the source of truth; this
+    script does not import neoag because the SpliceMutR wrapper runs it
+    without PYTHONPATH.  Dash-form ids are treated as already panel
+    convention so a 1-bp-trimmed intron can never collide.
+    """
+    keys: dict[str, str] = {junction: "exact_id"}
+    parsed = parse_junction(junction)
+    if not parsed:
+        return keys
+    chrom, start, end, strand = parsed
+    if junction.count(":") == 3:
+        if end - start >= 2:
+            keys.setdefault(f"{chrom}:{start + 1}-{end - 1}:{strand}", "intron_1based")
+            keys.setdefault(f"{chrom}:{start + 1}:{end - 1}:{strand}", "intron_1based_colon")
+    else:
+        keys.setdefault(f"{chrom}:{start}-{end}:{strand}", "separator_variant")
+        keys.setdefault(f"{chrom}:{start}:{end}:{strand}", "separator_variant")
+    return keys
+
+
+def panel_row_keys(row: dict[str, str]) -> set[str]:
+    """Build every id spelling a normal-catalog row can be referenced by."""
+    keys: set[str] = set()
+    for column in ("canonical_junction_id", "junction_id"):
+        value = row.get(column) or ""
+        if value:
+            keys.add(value)
+    chrom = row.get("chromosome") or row.get("chrom") or ""
+    start = integer(row.get("start", ""))
+    end = integer(row.get("end", ""))
+    strand = row.get("strand", "")
+    if chrom and start is not None and end is not None:
+        keys.add(f"{chrom}:{start}-{end}:{strand}")
+    return keys
+
+
+def matched_normal_junctions(path: Path | None, candidates: set[str]) -> dict[str, str]:
+    """Stream the normal catalog; map matched candidates to the matched convention."""
     if not path or not path.is_file() or not candidates:
-        return set()
-    matched: set[str] = set()
+        return {}
+    lookup: dict[str, tuple[str, str]] = {}
+    for junction in candidates:
+        for key, form in junction_lookup_keys(junction).items():
+            lookup.setdefault(key, (junction, form))
+    matched: dict[str, str] = {}
     with open_text(path) as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
-            junction = row.get("canonical_junction_id") or row.get("junction_id") or ""
-            if junction in candidates:
-                matched.add(junction)
-                if matched == candidates:
-                    break
+            for key in panel_row_keys(row):
+                hit = lookup.get(key)
+                if hit and hit[0] not in matched:
+                    matched[hit[0]] = hit[1]
+            if len(matched) == len(candidates):
+                break
     return matched
 
 
@@ -91,11 +156,13 @@ def main() -> int:
                         "normal_junction_status": "NOT_DETECTED_COVERAGE_UNASSESSED",
                         "normal_background_reason": "no exact normal match; coverage was not supplied",
                         "source_file": str(args.metadata.resolve())})
-    normal_ids = matched_normal_junctions(args.normal_junctions, candidate_junctions)
+    normal_hits = matched_normal_junctions(args.normal_junctions, candidate_junctions)
     for row in output:
-        if row["source_junction_id"] in normal_ids:
+        form = normal_hits.get(row["source_junction_id"])
+        if form:
             row["normal_junction_status"] = "DETECTED_BROAD_NORMAL"
-            row["normal_background_reason"] = "exact junction present in configured normal reference"
+            row["normal_background_reason"] = ("exact junction present in configured "
+                                               f"normal reference (matched as {form})")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS, delimiter="\t")

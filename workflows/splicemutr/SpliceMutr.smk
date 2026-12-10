@@ -146,8 +146,14 @@ rule coding_potential:
         """
         while IFS= read -r metadata; do
           prefix="${{metadata%_data_splicemutr.rds}}"
-          {R:q} {HOME}/Rscripts/calc_coding_potential.R -s "$metadata" \
-            -t "${{prefix}}_sequences.fa" -o {FORMED:q} -f {HOME}/Rfunctions/functions.R
+          # calc_coding_potential.R uses seq(nrow(...)) which yields 1:0 for a
+          # 0-row chunk; empty chunks get an empty corrected table instead.
+          if {R:q} -e 'if (nrow(readRDS(commandArgs(TRUE)[1])) > 0L) quit(status = 42L)' "$metadata"; then
+            {R:q} -e 'd <- readRDS(commandArgs(TRUE)[1]); d$coding_potential <- numeric(0); d$coding_potential_LGC <- numeric(0); prefix <- commandArgs(TRUE)[2]; saveRDS(d, paste0(prefix, "_data_splicemutr_cp_corrected.rds")); write.table(d, paste0(prefix, "_data_splicemutr_cp_corrected.txt"), col.names = TRUE, row.names = FALSE, quote = FALSE, sep = "\t")' "$metadata" "$prefix"
+          else
+            {R:q} {HOME}/Rscripts/calc_coding_potential.R -s "$metadata" \
+              -t "${{prefix}}_sequences.fa" -o {FORMED:q} -f {HOME}/Rfunctions/functions.R
+          fi
         done < {input.metadata_files:q}
         find {FORMED:q} -maxdepth 1 -type f -name '*_cp_corrected.rds' -print | sort > {output.filelist:q}
         test -s {output.filelist:q}

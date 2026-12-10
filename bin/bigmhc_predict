@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIGMHC_DIR="${BIGMHC_DIR:-${NEOAG_TOOLS_ROOT:-${ROOT}}/tools/bigmhc}"
-PYTHON_BIN="${NEOAG_IMMUNO_PYTHON:-python3}"
-if [[ ! -f "${BIGMHC_DIR}/src/predict.py" ]]; then
-  echo "ERROR: BigMHC predict.py not found under BIGMHC_DIR=${BIGMHC_DIR}" >&2
-  exit 2
-fi
-cd "${BIGMHC_DIR}/src"
-exec "${PYTHON_BIN}" predict.py "$@"
+cd "/data1/neoag/tools/bigmhc/src"
+export PYTHONPATH="/data2/caojingqi/original_OpenNeoAG/neoag/src:${PYTHONPATH:-}"
+export NEOAG_BIGMHC_CPU_THREADS="${NEOAG_BIGMHC_CPU_THREADS:-8}"
+export NEOAG_BIGMHC_CHUNK_SIZE="${NEOAG_BIGMHC_CHUNK_SIZE:-50000}"
+exec "/data1/neoag/miniforge3/envs/neoag-immuno/bin/python" -m neoag.tools.bigmhc_compat "/data1/neoag/tools/bigmhc/src/predict.py" "$@"

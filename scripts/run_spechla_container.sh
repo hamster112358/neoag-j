@@ -34,7 +34,21 @@ exit 0; }
   echo "ERROR: SpecHLA database missing. Set SPECHLA_DB or stage data/hla/spechla/db (legacy: data/hla/spechla_db) under the reference bundle." >&2
   exit 2
 }
-docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "ERROR: build image first: $REPO_ROOT/scripts/build_priority_tool_containers.sh spechla" >&2; exit 127; }
+# Site (2026-11-02): this host has no container runtime. When the image is missing, run the
+# local conda-installed SpecHLA instead (it uses bowtie2; the licensed novoalign path stays
+# optional - SpecHLA.sh detects the license itself).
+USE_CONTAINER=1
+if ! command -v docker >/dev/null 2>&1 || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  USE_CONTAINER=0
+  for candidate in "${SPECHLA_ENV:-}" "${NEOAG_TOOLS_ROOT:-}/tools/SpecHLA/.conda" "$SPECHLA_HOME/.conda"; do
+    [[ -n "$candidate" && -x "$candidate/bin/spechla" ]] && { SPECHLA_ENV="$candidate"; break; }
+  done
+  [[ -n "${SPECHLA_ENV:-}" && -x "${SPECHLA_ENV}/bin/spechla" ]] || {
+    echo "ERROR: build image first: $REPO_ROOT/scripts/build_priority_tool_containers.sh spechla" >&2; exit 127; }
+  [[ -d "$SPECHLA_HOME/script" || ! -d "${SPECHLA_ENV}/share/spechla/script" ]] || SPECHLA_HOME="${SPECHLA_ENV}/share/spechla"
+  export SPECHLA_SCRIPT="${SPECHLA_SCRIPT:-${SPECHLA_ENV}/share/spechla/script}"
+  echo "WARN: SpecHLA image $IMAGE unavailable; using local install ${SPECHLA_ENV}" >&2
+fi
 mounts=(-v "$SPECHLA_HOME:$SPECHLA_HOME:rw" -v "$PWD:$PWD:rw" -v "$REPO_ROOT:$REPO_ROOT:rw")
 [[ "$SPECHLA_DB" == "$SPECHLA_HOME"/* ]] || mounts+=( -v "$SPECHLA_DB:$SPECHLA_DB:rw" )
 if [[ -n "$SPECHLA_ENV" ]]; then
@@ -70,6 +84,13 @@ elif [[ "$MODE" == loh ]]; then
 else
   CMD="${CMD_PREFIX}cd \"$SPECHLA_HOME\"; if command -v spechla >/dev/null 2>&1; then exec spechla \"\$@\"; elif [[ -f script/whole/SpecHLA.sh ]]; then exec bash script/whole/SpecHLA.sh \"\$@\"; else echo ERROR: SpecHLA command not found >&2; exit 127; fi"
 fi
-docker run --rm --user "$(id -u):$(id -g)" --workdir "$PWD" \
-  -e SPECHLA_HOME="$SPECHLA_HOME" -e SPECHLA_DB="$SPECHLA_DB" -e SPECHLA_ENV="$SPECHLA_ENV" \
-  "${mounts[@]}" --entrypoint /bin/bash "$IMAGE" -lc "$CMD" -- "$@"
+if [[ "$USE_CONTAINER" == "1" ]]; then
+  docker run --rm --user "$(id -u):$(id -g)" --workdir "$PWD" \
+    -e SPECHLA_HOME="$SPECHLA_HOME" -e SPECHLA_DB="$SPECHLA_DB" -e SPECHLA_ENV="$SPECHLA_ENV" \
+    "${mounts[@]}" --entrypoint /bin/bash "$IMAGE" -lc "$CMD" -- "$@"
+else
+  # CONDA_PREFIX marks the conda install layout to script/spechla_env.sh, which otherwise
+  # assumes a development checkout and cd-s into a non-existent ../bin.
+  export SPECHLA_HOME SPECHLA_DB SPECHLA_ENV
+  CONDA_PREFIX="$SPECHLA_ENV" bash -c "$CMD" -- "$@"
+fi
