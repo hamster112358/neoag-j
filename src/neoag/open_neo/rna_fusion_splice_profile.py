@@ -294,6 +294,13 @@ def generate_rna_fusion_splice_manifest(
     quant_method = str(inputs.get("rna_quant_method") or "auto")
     salmon_primary = quant_method in {"auto", "salmon"} and inputs.get("salmon_index") and inputs.get("tx2gene")
     rsem_available = bool(inputs.get("rsem_reference"))
+    # N-09 (record 09, 2026-12-12): the crosscheck stage's outputs are never
+    # consumed downstream, so it is opt-in only; a future expression-consensus
+    # rule would set rsem_crosscheck_enabled.
+    rsem_crosscheck = (
+        rsem_available
+        and _enabled(inputs.get("rsem_crosscheck_enabled"), default=False)
+    )
     if salmon_primary:
         expression_command = (
             f"bash {script('run_salmon_fastq_to_tpm.sh')} --fastq1 {_q(pair[0])} --fastq2 {_q(pair[1])} "
@@ -312,7 +319,7 @@ def generate_rna_fusion_splice_manifest(
                "transcript_expression": "{outdir}/rna/expression/transcript_tpm.tsv",
            }, depends_on=["fastq_qc"])
 
-    if salmon_primary and rsem_available and quant_method == "auto":
+    if salmon_primary and rsem_crosscheck and quant_method == "auto":
         rsem_crosscheck_command = (
             f"bash {script('run_rsem_fastq_to_tpm.sh')} --fastq1 {_q(pair[0])} --fastq2 {_q(pair[1])} "
             f"--sample-id {_q(sample_id)} --threads {threads} --rsem-reference {_q(inputs['rsem_reference'])} "
@@ -390,7 +397,23 @@ def generate_rna_fusion_splice_manifest(
             f"test -s {{outdir}}/branches/splice/snaf/snaf_candidates.tsv"
         )
     elif snaf_db:
-        snaf_python = str(inputs.get("snaf_python") or os.environ.get("SNAF_PYTHON") or "python")
+        # N-11 (record 09, 2026-12-12): the planner used to bake bare "python"
+        # into the manifest when neither inputs.snaf_python nor SNAF_PYTHON was
+        # pinned, so the stage ran against the host interpreter. Resolve the
+        # same layout conf/tools.env.sh uses before falling back.
+        snaf_python = str(inputs.get("snaf_python") or os.environ.get("SNAF_PYTHON") or "")
+        if not snaf_python:
+            conda_base = os.environ.get("NEOAG_CONDA_BASE") or ""
+            snaf_env = os.environ.get("NEOAG_SNAF_ENV") or "neoag-snaf"
+            for candidate in (
+                Path(conda_base) / "envs" / snaf_env / "bin" / "python",
+                Path(conda_base) / "envs" / "neoag-tools" / "bin" / "python",
+            ) if conda_base else ():
+                if candidate.is_file():
+                    snaf_python = str(candidate)
+                    break
+        if not snaf_python:
+            snaf_python = "python"
         snaf_command = (
             f"SNAF_PYTHON={_q(snaf_python)} "
             f"NEOAG_ALTANALYZE_IMAGE={_q(inputs.get('altanalyze_image') or 'neoag-altanalyze:snaf')} "
@@ -529,7 +552,7 @@ def generate_rna_fusion_splice_manifest(
         # without this line the symbol bridge for expression evidence never reaches run-full.
         'transcript_expression = "{outdir}/rna/expression/transcript_tpm.tsv"',
     ]
-    if salmon_primary and rsem_available and quant_method == "auto":
+    if salmon_primary and rsem_crosscheck and quant_method == "auto":
         lines += [
             'rsem_expression = "{outdir}/rna/rsem_expression/gene_tpm.tsv"',
             'rsem_transcript_expression = "{outdir}/rna/rsem_expression/transcript_tpm.tsv"',

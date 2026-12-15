@@ -4604,7 +4604,10 @@ def _patient_missing_rna_label(row: Mapping[str, Any], label: str, *, expression
         if status == "UNASSESSED_ID_NOT_MAPPED":
             return f"{label}未匹配到表达矩阵ID"
         if source:
-            return f"{label}未提供（已接入表达源但该候选未匹配：{source}）"
+            # N-16 (record 09, 2026-12-13): the source value can be a run-path;
+            # patient prose carries the logical file name only, never outdir.
+            shown = Path(str(source)).name or str(source)
+            return f"{label}未提供（已接入表达源但该候选未匹配：{shown}）"
         return f"{label}未提供（表达证据未接入）"
     source = _patient_observed_source(row, "rna_vaf_source")
     status = _patient_observed_source(row, "rna_support_status", "rna_evidence_completeness")
@@ -4619,7 +4622,8 @@ def _patient_missing_rna_label(row: Mapping[str, Any], label: str, *, expression
     if depth is not None or alt_reads is not None:
         return f"{label} 0.0000（RNA位点已评估但未检测到ALT或深度为0）"
     if source:
-        return f"{label}未计算（已接入RNA VAF源但该位点未匹配：{source}）"
+        shown = Path(str(source)).name or str(source)
+        return f"{label}未计算（已接入RNA VAF源但该位点未匹配：{shown}）"
     if status:
         return f"{label}未计算（RNA支持状态：{status}）"
     return f"{label}未计算（RNA BAM/VAF证据未接入）"

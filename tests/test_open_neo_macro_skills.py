@@ -1163,14 +1163,16 @@ def test_rna_fastq_profile_generator_emits_full_dag(tmp_path: Path):
     assert result["ready_for_execute"] is True
     text = Path(result["manifest"]).read_text(encoding="utf-8")
     for stage in (
-        "fastq_qc", "rna_alignment", "rna_expression", "rsem_expression_crosscheck", "easyfuse_discovery",
+        "fastq_qc", "rna_alignment", "rna_expression", "easyfuse_discovery",
         "fusion_candidate_union", "junction_extraction", "fusion_cross_validation",
         "snaf_discovery", "splicemutr_discovery", "fusion_peptide_generation",
         "splice_candidate_normalization",
     ):
         assert f"[stages.{stage}]" in text
+    # N-09: the RSEM crosscheck is opt-in because nothing consumes its tables.
+    assert "[stages.rsem_expression_crosscheck]" not in text
     assert "run_star_rna_fastq.sh" in text
-    assert "run_rsem_fastq_to_tpm.sh" in text
+    assert "run_rsem_fastq_to_tpm.sh" not in text
     assert "run_fusioncatcher_sample.sh" not in text
     assert "--fusioncatcher" not in text
     assert "[stages.star_fusion_discovery]" not in text
@@ -1181,7 +1183,6 @@ def test_rna_fastq_profile_generator_emits_full_dag(tmp_path: Path):
     assert "--easyfuse" in text
     assert "run_salmon_fastq_to_tpm.sh" in text
     assert "--outdir {outdir}/rna/expression" in text
-    assert "--outdir {outdir}/rna/rsem_expression" in text
     assert "normalize_rna_fusion_splice.py" in text
     assert "build_splice_junction_qc_from_star_bam.py" in text
     assert (tmp_path / "rna_fusion_splice.hla.txt").is_file()
@@ -2243,3 +2244,19 @@ def test_shared_predictor_roots_are_forwarded_and_discovered():
     assert '${NEOAG_PREDICTOR_DEPS}/DeepImmuno' in tools_env
     assert '${NEOAG_ASSET_ROOT}/data/predictors/bigmhc' in tools_env
     assert '${NEOAG_ASSET_ROOT}/data/predictors/DeepImmuno' in tools_env
+
+
+def test_rsem_crosscheck_is_opt_in_and_present_when_enabled(tmp_path: Path):
+    inputs = _rna_profile_inputs(tmp_path)
+    inputs["rsem_crosscheck_enabled"] = True
+    result = generate_rna_fusion_splice_manifest(
+        inputs,
+        tmp_path / "profile.toml",
+        project_root=Path.cwd(),
+        outdir=tmp_path / "run",
+    )
+    assert result["ready_for_execute"] is True
+    text = Path(result["manifest"]).read_text(encoding="utf-8")
+    assert "[stages.rsem_expression_crosscheck]" in text
+    assert "run_rsem_fastq_to_tpm.sh" in text
+    assert "--outdir {outdir}/rna/rsem_expression" in text

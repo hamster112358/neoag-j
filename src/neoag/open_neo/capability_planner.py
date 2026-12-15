@@ -704,7 +704,20 @@ def build_automatic_production_plan(
                     inferred_root / "tools" / "HMFTOOLS" / ".conda",
                     root / "tools" / "HMFTOOLS" / ".conda",
                 ])
-                hmf_env = next((candidate for candidate in candidates if valid_hmf_env(candidate)), candidates[0])
+                hmf_env = next((candidate for candidate in candidates if valid_hmf_env(candidate)), None)
+                if hmf_env is None:
+                    # N-12 (record 09, 2026-12-12): the planner used to fall
+                    # back to candidates[0] - a conda env root that may not
+                    # exist - and the strict release gate then blocked
+                    # ranking on a stage that was never viable. Probe, and
+                    # when the layout does not resolve, say so instead.
+                    decide(
+                        "purity_cnv", "purple", "UNAVAILABLE",
+                        "installed purple has no HMF env containing amber/cobalt/purple; "
+                        "set HMF_ENV or install the HMF suite under the tools root",
+                        executable=executable,
+                    )
+                    continue
                 command = (
                     f"HMF_ENV={hmf_env} "
                     f"HMFTOOLS_REFERENCE_ROOT={refs['purple_reference']} "
@@ -822,6 +835,12 @@ def build_automatic_production_plan(
             decision_tool = tool
             if name == "rna_expression" and "run_rsem_fastq_to_tpm.sh" in command_text:
                 decision_tool = "rsem"
+            if name == "rsem_expression_crosscheck" and not spec.get("command"):
+                # N-09: the crosscheck is opt-in and its outputs have no
+                # downstream consumer, so absence is the expected default.
+                decide("rna", decision_tool, "UNASSESSED",
+                       "crosscheck is opt-in (inputs.rsem_crosscheck_enabled); its tables are not consumed by ranking (N-09)")
+                continue
             if not permitted(decision_tool):
                 spec["command"] = ""
                 decide("rna" if name in {"rna_expression", "rsem_expression_crosscheck"} else "fusion_splice", decision_tool, "POLICY_SKIPPED", f"excluded by {policy} policy")

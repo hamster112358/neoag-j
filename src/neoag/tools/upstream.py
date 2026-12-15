@@ -102,7 +102,7 @@ def _auto_annotate_variants_vcf(
     if inputs.get("auto_vep_annotate", True) is False:
         return variants_vcf, {}
 
-    from ..vep.annotate import run_vep_pvacseq_annotate
+    from ..vep.annotate import csq_plugin_columns, run_vep_pvacseq_annotate
 
     ref_fasta = _path_or_none(inputs.get("reference_fasta")) or _path_or_none(
         os.environ.get("NEOAG_REFERENCE_FASTA")
@@ -154,6 +154,18 @@ def _auto_annotate_variants_vcf(
     )
     if not vcf_has_csq_annotations(out_vcf):
         raise ValueError(f"Automatic VEP annotation did not produce CSQ annotations in {out_vcf}")
+    # N-14 (record 09, 2026-12-12): a missing plugin directory silently
+    # strips the WildtypeProtein column; the extraction then rebuilds the
+    # catalog without a wildtype peptide and only the downstream production
+    # gate notices. Fail here instead of writing a silently degraded catalog.
+    plugin_columns = csq_plugin_columns(out_vcf)
+    if not plugin_columns.get("WildtypeProtein"):
+        raise ValueError(
+            "Automatic VEP annotation produced CSQ without the WildtypeProtein "
+            "column; the variable-vs-wildtype comparison would be silently "
+            "incomplete. Point NEOAG_VEP_PLUGINS (or inputs.vep_plugins) at the "
+            "plugin directory, or remove inputs.variants_vcf for fusion-only runs."
+        )
     return out_vcf, {
         "vep_annotated_vcf": str(out_vcf),
         "vep_annotate_command": result.get("command", ""),
@@ -169,13 +181,18 @@ def build_context(cfg: dict, outdir: Path) -> RunContext:
     sample_id = _cfg_get(cfg, "sample", "id", default="SAMPLE001")
     parsed = outdir / "parsed"
     raw_pep = parsed / "raw_peptides.tsv"
+    # N-15 (record 09, 2026-12-12): a supplied inputs.raw_peptides is the
+    # caller's authoritative catalog. A stale parsed/raw_peptides.tsv left by
+    # an earlier attempt (possibly built without the VEP plugin columns) must
+    # not silently win over it.
+    supplied_peptides = _path_or_none(inputs.get("raw_peptides"))
     return RunContext(
         sample_id=sample_id,
         outdir=outdir,
         stub=bool(tools.get("stub", False)),
         executables={k: str(v) for k, v in ex.items()},
         hla_alleles=list(hla),
-        raw_peptides=raw_pep if raw_pep.is_file() else _path_or_none(inputs.get("raw_peptides")),
+        raw_peptides=supplied_peptides if supplied_peptides else (raw_pep if raw_pep.is_file() else None),
         tumor_vcf=_path_or_none(inputs.get("tumor_vcf")),
         normal_vcf=_path_or_none(inputs.get("normal_vcf")),
         tumor_sample_name=inputs.get("tumor_sample_name"),
@@ -220,6 +237,11 @@ def run_upstream(config_path: str | Path, outdir: str | Path | None = None) -> d
         or ctx.tumor_vcf
     )
     use_variant_peptides = variant_peptide_extraction_enabled(cfg, variants_vcf)
+    if entry_mode == "intermediates":
+        # N-14 (record 09, 2026-12-12): intermediates mode exists to rank
+        # supplied tables. Re-extracting here replaced ctx.raw_peptides before
+        # the copy-back block below, discarding the merged branch product.
+        use_variant_peptides = False
     splice_tsv = _path_or_none(inputs_cfg.get("splice_junction_tsv") or inputs_cfg.get("regtools_tsv"))
 
     if use_variant_peptides and variants_vcf and variants_vcf.is_file():
@@ -343,6 +365,11 @@ def run_upstream(config_path: str | Path, outdir: str | Path | None = None) -> d
 
     if entry_mode == "intermediates" and ctx.raw_peptides and Path(ctx.raw_peptides).is_file():
         source_events = _path_or_none(inputs_cfg.get("raw_events"))
+        supplied_peptides = _path_or_none(inputs_cfg.get("raw_peptides"))
+        outputs["peptide_catalog_source"] = (
+            "inputs.raw_peptides" if supplied_peptides and supplied_peptides.is_file()
+            else "existing parsed/raw_peptides.tsv"
+        )
         if source_events and source_events.is_file():
             filtered_events = parsed / "raw_events.tsv"
             filtered_peptides = parsed / "raw_peptides.tsv"

@@ -474,6 +474,21 @@ def _run_stage_dag(
     def exceeds_budget(req: StageResources) -> bool:
         return req.cpus > total_cpus or req.memory_gb > total_memory_gb + 1e-9
 
+    def dependency_blocked(dep: StageResult) -> bool:
+        # N-03 (record 09, 2026-12-10): an optional stage that failed, or that
+        # never produced its declared outputs, must not be consumed by a
+        # required dependent. LOW_CONFIDENCE alone is honest reporting, but
+        # feeding its declared (missing/empty) outputs downstream is not.
+        if dep.status in {"FAILED", "BLOCKED"}:
+            return True
+        if dep.status in {"LOW_CONFIDENCE", "PLANNED"}:
+            outs = dep.outputs or {}
+            return not any(
+                isinstance(v, str) and Path(v).is_file() and Path(v).stat().st_size > 0
+                for v in outs.values()
+            )
+        return False
+
     def budget_message(req: StageResources) -> str:
         return (
             f"stage resource request exceeds global budget: cpus={req.cpus}/{total_cpus}, "
@@ -496,7 +511,7 @@ def _run_stage_dag(
                 continue
             blocked = [
                 str(dep) for dep in (spec.get("depends_on") or [])
-                if by_name[str(dep)].status in {"FAILED", "BLOCKED"}
+                if dependency_blocked(by_name[str(dep)])
             ]
             if blocked:
                 required = bool(spec.get("required", False))
@@ -549,7 +564,7 @@ def _run_stage_dag(
                     pending.remove(name)
                     progressed = True
                     continue
-                blocked = [dep for dep in dependencies if by_name[dep].status in {"FAILED", "BLOCKED"}]
+                blocked = [dep for dep in dependencies if dependency_blocked(by_name[dep])]
                 if blocked:
                     required = bool(spec.get("required", False))
                     now = _utc_now()

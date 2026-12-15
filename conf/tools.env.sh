@@ -118,15 +118,23 @@ export NEOAG_PRIME_BIN="${PRIME_HOME}/PRIME"
 export NEOAG_PRIME_JOBS="${NEOAG_PRIME_JOBS:-4}"
 export MIXMHCPRED_BIN="${MIXMHCPRED_HOME}/MixMHCpred"
 export PATH="${PRIME_HOME}:${MIXMHCPRED_HOME}:${PATH}"
-export NETMHCPAN_HOME="${NEOAG_NETMHCPAN_HOME:-${NEOAG_TOOLS_ROOT}/tools/netMHCpan}"
+export NETMHCPAN_HOME="${NETMHCPAN_HOME:-${NEOAG_NETMHCPAN_HOME:-${NEOAG_TOOLS_ROOT}/tools/netMHCpan}}"
 if [[ ! -x "${NETMHCPAN_HOME}/netMHCpan" && -n "${NEOAG_TOOL_QUARANTINE}" && -x "${NEOAG_TOOL_QUARANTINE}/netMHCpan/netMHCpan" ]]; then
   export NETMHCPAN_HOME="${NEOAG_TOOL_QUARANTINE}/netMHCpan"
 fi
 # DTU NetMHCpan reads $NETMHCpan (not NETMHCPAN_HOME) for data/ and bin/ paths.
 export NETMHCpan="${NETMHCPAN_HOME}"
 export NEOAG_NETMHCPAN_BIN="${NETMHCPAN_HOME}/netMHCpan"
-mkdir -p "${NETMHCPAN_HOME}/tmp"
-export NEOAG_NETMHCPAN_TMPDIR="${NEOAG_NETMHCPAN_TMPDIR:-${NETMHCPAN_HOME}/tmp}"
+# N-07 (record 09, 2026-12-10): the unconditional mkdir created phantom
+# tools/tools/... trees on a mis-pinned root; only create the temp dir when
+# the tool home itself exists, and fall back to a run-local scratch dir.
+if [[ -d "${NETMHCPAN_HOME}" ]]; then
+  mkdir -p "${NETMHCPAN_HOME}/tmp"
+  export NEOAG_NETMHCPAN_TMPDIR="${NEOAG_NETMHCPAN_TMPDIR:-${NETMHCPAN_HOME}/tmp}"
+else
+  export NEOAG_NETMHCPAN_TMPDIR="${NEOAG_NETMHCPAN_TMPDIR:-${TMPDIR:-/tmp}/netmhcpan}"
+  mkdir -p "${NEOAG_NETMHCPAN_TMPDIR}"
+fi
 export PATH="${NETMHCPAN_HOME}:${PATH}"
 # local = project NetMHCpan 4.2; iedb = force IEDB API only (no local attempt)
 export NEOAG_NETMHCPAN_BACKEND="${NEOAG_NETMHCPAN_BACKEND:-local}"

@@ -88,6 +88,18 @@ validate_seqz() {
   '
 }
 
+# N-13: a header-only per-chrom seqz is a legitimate empty region, not a
+# corrupt file. Reuse it instead of calling bam2seqz again.
+header_only_seqz() {
+  local seqz="$1"
+  [[ -s "${seqz}" ]] || return 1
+  gzip -cd "${seqz}" 2>/dev/null | awk -F '\t' '
+    NR == 1 { if (NF == 14 && $1 == "chromosome" && $2 == "position") ok = 1; next }
+    { exit }
+    END { exit !(ok && NR == 1) }
+  '
+}
+
 echo "[$(date -Is)] run_sequenza_sample_by_chrom sample=${SAMPLE_ID}"
 echo "    tumor=${TUMOR_BAM}"
 echo "    normal=${NORMAL_BAM}"
@@ -127,8 +139,11 @@ EOF
 run_chrom() {
   local chrom="$1"
   local seqz="${OUTDIR}/chrom/${SAMPLE_ID}.${chrom}.seqz.gz"
-  local seqz_tmp="${seqz}.tmp.$$"
-  if validate_seqz "${seqz}"; then
+  # N-13: sequenza-utils only gzips when the output name ends in .gz; a bare
+  # ".tmp.$$" suffix wrote ~8 GB of plain text that validate_seqz then
+  # rejected. Keep the .gz suffix on the temp name.
+  local seqz_tmp="${seqz%.gz}.tmp.$$.gz"
+  if validate_seqz "${seqz}" || header_only_seqz "${seqz}"; then
     echo "[$(date -Is)] reuse ${chrom} ${seqz}"
     return 0
   fi
@@ -158,7 +173,7 @@ run_chrom() {
     mv "${seqz_tmp}.tbi" "${seqz}.tbi"
   fi
 }
-export -f run_chrom validate_seqz
+export -f run_chrom validate_seqz header_only_seqz
 export SAMPLE_ID TUMOR_BAM NORMAL_BAM REF GC OUTDIR ENV NEOAG_CONDA_BASE SAMTOOLS TABIX QLIMIT MIN_DEPTH_N HOM HET PATH LD_LIBRARY_PATH
 
 if [[ -n "${BINNED_SEQZ}" ]]; then
@@ -183,6 +198,19 @@ else
         f="${OUTDIR}/chrom/${SAMPLE_ID}.${chrom}.seqz.gz"
         [[ -s "$f" ]] || { echo "ERROR missing chrom seqz $f" >&2; exit 1; }
         if ! validate_seqz "$f"; then
+          # N-13: regional BAMs yield header-only per-chrom files for contigs
+          # with no sites; those are legitimately empty, not corrupt.
+          if gzip -cd "$f" 2>/dev/null | awk -F '\t' '
+               NR == 1 { if (NF == 14 && $1 == "chromosome" && $2 == "position") ok = 1; next }
+               { exit }
+               END { exit !(ok && NR == 1) }'; then
+            echo "WARN header-only chrom seqz $f (no sites on ${chrom}); skipping its rows" >&2
+            if [[ "$first" == 1 ]]; then
+              gzip -cd "$f"
+              first=0
+            fi
+            continue
+          fi
           echo "ERROR invalid or truncated chrom seqz $f" >&2
           exit 1
         fi
