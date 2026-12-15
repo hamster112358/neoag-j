@@ -1439,6 +1439,60 @@ def test_pipeline_plan_does_not_hash_large_bam_contents(tmp_path: Path):
     assert rows[0]["mtime_ns"]
 
 
+def test_capability_planner_decodes_cram_inputs_to_indexed_bam(tmp_path: Path):
+    """N-01: a CRAM input must be decoded, not handed to an index stage.
+
+    Provenance: E2E-01 (2026-12-14) hit this on the CXL 30x pair; the plan
+    declared ``samtools index <cram>`` with a ``.cram.bai`` output, samtools
+    wrote ``.crai`` only, and SpecHLA then aborted with "BAM index missing".
+    """
+    inputs, tools, refs = _automatic_plan_inputs(tmp_path)
+    cram_t = tmp_path / "tumor.cram"
+    cram_t.write_bytes(b"CRAM\x03\x00fixture")
+    (tmp_path / "tumor.cram.crai").write_text("crai", encoding="utf-8")
+    cram_n = tmp_path / "normal.cram"
+    cram_n.write_bytes(b"CRAM\x03\x00fixture")
+    (tmp_path / "normal.cram.crai").write_text("crai", encoding="utf-8")
+    inputs["tumor_dna_bam"] = str(cram_t)
+    inputs["normal_dna_bam"] = str(cram_n)
+
+    plan = build_automatic_production_plan(
+        inputs, tmp_path / "cram.toml", project_root=Path.cwd(),
+        outdir=tmp_path / "run", tools_manifest=tools, reference_manifest=refs,
+    )
+    manifest = load_production_manifest(plan.manifest)
+    stages = manifest["stages"]
+    for label in ("tumor", "normal"):
+        decode = stages[f"{label}_cram_to_bam"]
+        assert "view" in decode["command"] and "-T " in decode["command"]
+        assert decode["outputs"][f"{label}_bai"].endswith(".from_cram.bam.bai")
+        assert f"{label}_bam_index" not in stages        # nothing indexes the CRAM
+
+    # the CRAM reaches the two decode stages only, never any consumer
+    offenders = [
+        name for name, spec in stages.items()
+        if name not in {"tumor_cram_to_bam", "normal_cram_to_bam"}
+        and (str(cram_t) in spec["command"] or str(cram_n) in spec["command"])
+    ]
+    assert offenders == []
+    text = Path(plan.manifest).read_text(encoding="utf-8")
+    assert ".from_cram.bam" in text
+    for stage in ("purity_purple", "purity_sequenza", "hla_loh_multi_tool"):
+        deps = stages[stage]["depends_on"]
+        assert "tumor_cram_to_bam" in deps and "normal_cram_to_bam" in deps
+
+
+def test_capability_planner_leaves_bam_inputs_alone(tmp_path: Path):
+    inputs, tools, refs = _automatic_plan_inputs(tmp_path)
+    plan = build_automatic_production_plan(
+        inputs, tmp_path / "bam.toml", project_root=Path.cwd(),
+        outdir=tmp_path / "run", tools_manifest=tools, reference_manifest=refs,
+    )
+    stages = load_production_manifest(plan.manifest)["stages"]
+    assert "tumor_cram_to_bam" not in stages and "normal_cram_to_bam" not in stages
+    assert "tumor_bam_index" in stages            # unchanged pre-existing behaviour
+
+
 def test_capability_planner_builds_dna_hla_purity_loh_and_ranking_dag(tmp_path: Path):
     inputs, tools, refs = _automatic_plan_inputs(tmp_path)
     plan = build_automatic_production_plan(

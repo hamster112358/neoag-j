@@ -277,6 +277,10 @@ def _write_hla_file(path: Path, alleles: list[str]) -> str:
     return str(path)
 
 
+def _is_cram(path: str | Path) -> bool:
+    return str(path).lower().endswith(".cram")
+
+
 def build_automatic_production_plan(
     inputs: dict[str, Any],
     manifest_path: str | Path,
@@ -401,9 +405,44 @@ def build_automatic_production_plan(
             missing_required.append("normal_dna_alignment")
             decide("dna_alignment", "bwa+samtools", "BLOCKED", "normal DNA FASTQ needs BWA, samtools and reference_fasta", required=True)
 
-    alignment_deps = [name for name in ("tumor_dna_alignment", "normal_dna_alignment") if name in stages]
+    alignment_deps = [name for name in ("tumor_dna_alignment", "normal_dna_alignment", "tumor_cram_to_bam", "normal_cram_to_bam") if name in stages]
     for label, bam in (("tumor", tumor_bam), ("normal", normal_bam)):
-        if not bam or "{outdir}" in bam or Path(bam + ".bai").exists() or Path(bam).with_suffix(".bai").exists():
+        if not bam or "{outdir}" in bam:
+            continue
+        if _is_cram(bam):
+            # Every DNA consumer in this graph asserts a BAM index:
+            # run_spechla_sample.sh exits 3 on a missing <bam>.bai and
+            # run_purple_sample.sh requires <tumor_bam>.bai.  `samtools index`
+            # on a CRAM writes .crai only, so the index stage below could never
+            # produce the .bai it declares.  Decode the CRAM once, against the
+            # reference it was encoded with, and hand every consumer an
+            # ordinary indexed BAM.
+            samtools_available, samtools_exe, _ = _tool_info("samtools", tools)
+            reference = refs.get("reference_fasta", "")
+            if not (samtools_available and reference):
+                missing_required.append(f"{label}_cram_to_bam")
+                decide("dna_alignment", "samtools", "BLOCKED", f"{label} input is CRAM; decoding it needs samtools and reference_fasta", required=True)
+                continue
+            out_bam = f"{{outdir}}/dna/{label}/{label}.from_cram.bam"
+            stage = f"{label}_cram_to_bam"
+            add_stage(
+                stage,
+                required=True,
+                command=(
+                    f"mkdir -p {{outdir}}/dna/{label} && "
+                    f"{samtools_exe or 'samtools'} view -@ {threads} -T {reference} -b -o {out_bam} {bam} && "
+                    f"{samtools_exe or 'samtools'} index -@ {threads} {out_bam}"
+                ),
+                outputs={f"{label}_bam": out_bam, f"{label}_bai": out_bam + ".bai"},
+            )
+            alignment_deps.append(stage)
+            decide("dna_alignment", "samtools", "SELECTED", f"{label} CRAM is decoded to BAM against its reference (the DNA readers require an indexed BAM)", stage=stage, required=True, executable=samtools_exe, references=["reference_fasta"])
+            if label == "tumor":
+                tumor_bam = out_bam
+            else:
+                normal_bam = out_bam
+            continue
+        if Path(bam + ".bai").exists() or Path(bam).with_suffix(".bai").exists():
             continue
         samtools_available, samtools_exe, _ = _tool_info("samtools", tools)
         if samtools_available:
