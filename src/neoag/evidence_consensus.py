@@ -1092,23 +1092,30 @@ _EVENT_REPRESENTATIVE_EVIDENCE_FIELDS = (
 
 
 def _event_output(peptides: list[dict[str, str]], deduplicate: bool) -> list[dict[str, str]]:
-    if not deduplicate:
-        return []
     groups: dict[str, list[dict[str, str]]] = defaultdict(list)
-    for row in peptides:
-        event_id = _row_text(row, "event_id") or f"NO_EVENT:{row.get('peptide_id', '')}"
-        phase_group = _row_text(row, "phase_group_id", "haplotype_group_id")
-        # Review D3-05: grouping on the bare event_id merged same-id events
-        # across samples if a multi-sample comprehensive TSV ever reached this
-        # point. Per-sample deployment kept the historical "EVENT:<id>" key,
-        # so single-sample artifacts are unchanged; as soon as a sample_id is
-        # present it becomes part of the group key.
-        sample_id = _row_text(row, "sample_id")
-        if phase_group:
-            group_id = f"PHASE:{sample_id}|{phase_group}" if sample_id else f"PHASE:{phase_group}"
-        else:
-            group_id = f"EVENT:{sample_id}|{event_id}" if sample_id else f"EVENT:{event_id}"
-        groups[group_id].append(row)
+    if not deduplicate:
+        # Review D3-06a (closed 2026-12-15): the flag-off path used to return
+        # [] so the events TSV was written empty - a silent empty-output trap.
+        # "Do not deduplicate" means every peptide row is emitted as its own
+        # event row (same schema, peptide_count=1), never "emit nothing".
+        for index, row in enumerate(peptides):
+            key = f"ROW:{_row_text(row, 'sample_id')}|{_row_text(row, 'peptide_id') or index}"
+            groups[key].append(row)
+    else:
+        for row in peptides:
+            event_id = _row_text(row, "event_id") or f"NO_EVENT:{row.get('peptide_id', '')}"
+            phase_group = _row_text(row, "phase_group_id", "haplotype_group_id")
+            # Review D3-05: grouping on the bare event_id merged same-id events
+            # across samples if a multi-sample comprehensive TSV ever reached this
+            # point. Per-sample deployment kept the historical "EVENT:<id>" key,
+            # so single-sample artifacts are unchanged; as soon as a sample_id is
+            # present it becomes part of the group key.
+            sample_id = _row_text(row, "sample_id")
+            if phase_group:
+                group_id = f"PHASE:{sample_id}|{phase_group}" if sample_id else f"PHASE:{phase_group}"
+            else:
+                group_id = f"EVENT:{sample_id}|{event_id}" if sample_id else f"EVENT:{event_id}"
+            groups[group_id].append(row)
     events = []
     for group_id, group in groups.items():
         ordered = sorted(group, key=lambda item: int(item["evidence_rank"]))
@@ -1179,7 +1186,11 @@ def _event_output(peptides: list[dict[str, str]], deduplicate: bool) -> list[dic
             "peptide_count": str(len(group)),
             "event_hla_candidate_count": str(len(best_by_event_hla)),
             "representative_count": str(len(representatives)),
-            "representative_selection_rule": "best per event_id+HLA; deduplicate redundancy_group; maximum 2 per event/phase group",
+            "representative_selection_rule": (
+                "no deduplication (event_deduplicate=false): one event row per peptide row"
+                if not deduplicate
+                else "best per event_id+HLA; deduplicate redundancy_group; maximum 2 per event/phase group"
+            ),
             "hard_failure_peptide_count": str(sum(row["hard_failure"] == "yes" for row in group)),
             # Review E-03: hard-fail codes carry typed scopes so a defect in
             # one peptide/ORF/peptide-HLA pair does not silently block clean

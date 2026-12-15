@@ -82,6 +82,23 @@ def to_float(value: Any, default: float = 0.0) -> float:
     except Exception:
         return default
 
+def value_or_blank(*candidates: Any) -> str:
+    """First parseable numeric candidate, or "" when none is present.
+
+    Review C1-12a (closed 2026-12-15): ``a or b`` chains treated a literal "0"
+    as absent and then wrote sentinel defaults, so a real zero and a missing
+    prediction were indistinguishable downstream.
+    """
+    for raw in candidates:
+        text = str(raw if raw is not None else "").strip()
+        if not text or text in MISSING:
+            continue
+        value = to_float(text, float("nan"))
+        if value == value:
+            return str(value)
+    return ""
+
+
 def clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, x))
 

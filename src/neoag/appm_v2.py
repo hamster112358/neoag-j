@@ -582,7 +582,13 @@ def _gene_integrity_status(
         return "copy_loss"
     if _loss_status(loh_status):
         return "loh"
-    if expression_status in {"unassessed", "missing_from_expression_matrix"} and not damaging and not copy_status:
+    # Review C5-03 (closed 2026-12-15): "unknown" is a non-empty string, so the
+    # old `not copy_status` test treated an unmeasured CN state as a real
+    # measurement and the gene displayed as intact.  A gene with no mutation,
+    # no CN measurement and no expression call is not_assessed - it keeps the
+    # justified neutral 1.0 multiplier but must not read as health.
+    copy_missing = str(copy_status or "").strip().lower() in {"", "unknown", "not_assessed", "na", "n/a", "no_data"}
+    if expression_status in {"unassessed", "missing_from_expression_matrix"} and not damaging and copy_missing:
         return "not_assessed"
     return "intact"
 

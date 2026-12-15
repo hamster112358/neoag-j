@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from ..utils import first, read_tsv, to_float, write_tsv
+from ..utils import first, read_tsv, to_float, value_or_blank, write_tsv
 
 NETMHCPAN_ANNOTATION_FIELDS = (
     "sample_hla_alleles",
@@ -269,10 +269,10 @@ def _fetch_iedb_prediction(peptide: str, allele: str) -> dict[str, str]:
     ba = _iedb_mhci_row("netmhcpan_ba", peptide, _normalize_hla(allele))
     el = _iedb_mhci_row("netmhcpan_el", peptide, _normalize_hla(allele))
     return {
-        "netmhcpan_ba_score": str(to_float(ba.get("ic50") or ba.get("Score_BA"), 0.0)),
-        "netmhcpan_ba_rank": str(to_float(ba.get("percentile_rank") or ba.get("%Rank_BA"), 99.0)),
-        "netmhcpan_el_score": str(to_float(el.get("score") or el.get("Score_EL"), 0.0)),
-        "netmhcpan_el_rank": str(to_float(el.get("percentile_rank") or el.get("%Rank_EL"), 99.0)),
+        "netmhcpan_ba_score": value_or_blank(ba.get("ic50"), ba.get("Score_BA")),
+        "netmhcpan_ba_rank": value_or_blank(ba.get("percentile_rank"), ba.get("%Rank_BA")),
+        "netmhcpan_el_score": value_or_blank(el.get("score"), el.get("Score_EL")),
+        "netmhcpan_el_rank": value_or_blank(el.get("percentile_rank"), el.get("%Rank_EL")),
     }
 
 

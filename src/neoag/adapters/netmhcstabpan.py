@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..utils import safe_id, split_ws_or_tab, to_float
+from ..utils import safe_id, split_ws_or_tab, value_or_blank
 from ..evidence_provenance import ProvenanceRecord, provenance_from_file, without_provenance, write_evidence_tsv
 from ..schemas import NETMHCSTABPAN_EVIDENCE_FIELDS
 
@@ -48,22 +48,29 @@ def parse_netmhcstabpan(path: str | Path, sample_id: str = "") -> list[dict[str,
         )
         if not peptide or not allele:
             continue
-        rank = (
-            rec.get("percentile_rank")
-            or rec.get("Percentile_rank")
-            or rec.get("%Rank")
-            or rec.get("rank")
-            or rec.get("netmhcstabpan_rank")
-            or "99"
+        # Review C1-12a (closed 2026-12-15): the old ``a or b`` chains treated a
+        # literal "0" as absent and substituted 0.0/99.0, conflating a real zero
+        # with a missing prediction.  value_or_blank keeps "0" and leaves a
+        # genuinely absent field blank instead of writing a sentinel.
+        rank = value_or_blank(
+            rec.get("percentile_rank"),
+            rec.get("Percentile_rank"),
+            rec.get("%Rank"),
+            rec.get("rank"),
+            rec.get("netmhcstabpan_rank"),
         )
-        score = rec.get("score") or rec.get("Score") or rec.get("netmhcstabpan_score") or "0"
+        score = value_or_blank(
+            rec.get("score"),
+            rec.get("Score"),
+            rec.get("netmhcstabpan_score"),
+        )
         rows.append({
             "sample_id": sample_id or rec.get("sample_id", ""),
             "peptide": peptide,
             "hla_allele": allele,
             "peptide_hla_key": safe_id(f"{peptide}_{allele}"),
-            "netmhcstabpan_score": str(to_float(score, 0.0)),
-            "netmhcstabpan_rank": str(to_float(rank, 99.0)),
+            "netmhcstabpan_score": score,
+            "netmhcstabpan_rank": rank if rank else "99",
             "source_file": str(p),
         })
     return rows

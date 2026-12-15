@@ -274,6 +274,35 @@ def _mhc_class_i(mhc: str) -> bool:
     return str(mhc or "I").upper() in {"I", "MHC-I", "CLASSI"}
 
 
+# Review C5-08a (closed 2026-12-15): the sample summary and the peptide-annotation
+# pass each carried their own overall-risk ladder and disagreed for the same
+# inputs (MEDIUM vs REVIEW_REQUIRED whenever any mechanism event existed but
+# affected no candidate).  The two ladders are consolidated into one function;
+# the table-driven equivalence test pins the reconciliation.
+def _overall_escape_risk(
+    *,
+    b2m: bool,
+    jak1: bool,
+    jak2: bool,
+    hla_loh_top_count: int,
+    material_event_count: int,
+    event_count: int,
+    completeness_status: str,
+    appm_unassessed: bool,
+    no_direct_escape_inputs: bool,
+    appm_gene_status_present: bool,
+) -> str:
+    if b2m or jak1 or jak2 or hla_loh_top_count > 0:
+        return "HIGH"
+    if material_event_count > 0:
+        return "MEDIUM"
+    if event_count > 0 or completeness_status == "LOW":
+        return "REVIEW_REQUIRED"
+    if appm_unassessed or (no_direct_escape_inputs and not appm_gene_status_present):
+        return "INCONCLUSIVE"
+    return "LOW"
+
+
 def build_immune_escape_evidence(
     *,
     sample_id: str,
@@ -341,16 +370,6 @@ def build_immune_escape_evidence(
     mechanisms = [e["mechanism"] for e in events]
     appm_unassessed = appm_summary.get("appm_overall_status") == "UNASSESSED" or appm_summary.get("appm_evidence_completeness") == "UNASSESSED"
     no_direct_escape_inputs = not any([vep_tsv, expression_tsv, cnv_tsv, hla_loh_tsv])
-    if b2m or jak1 or jak2:
-        overall = "HIGH"
-    elif events:
-        overall = "MEDIUM"
-    elif not events and appm_unassessed:
-        overall = "INCONCLUSIVE"
-    elif no_direct_escape_inputs and not appm_gene_status:
-        overall = "INCONCLUSIVE"
-    else:
-        overall = "LOW"
 
     summary = {
         "sample_id": sample_id,
@@ -378,7 +397,7 @@ def build_immune_escape_evidence(
         "tap_defect": "yes" if tap_def else "no",
         "nlrc5_defect": "yes" if nlrc5_def else "no",
         "ciita_defect": "yes" if ciita_def else "no",
-        "overall_immune_escape_risk": overall,
+        "overall_immune_escape_risk": "",  # C5-08a: single formula fills it at the end
         "mechanism_summary": ";".join(mechanisms) if mechanisms else "no_major_signal",
         "evidence_completeness": "unassessed" if (not events and appm_unassessed) else ("partial" if any([vep_tsv, expression_tsv, cnv_tsv, hla_loh_tsv, appm_gene_status]) else "unassessed"),
         "interpretation": "immune_escape_evidence_not_clinical_resistance_diagnosis",
@@ -517,23 +536,24 @@ def build_immune_escape_evidence(
     b2m_top = [f for f in b2m_affected if _is_top(f.get("peptide_id", ""))]
     material_events = [ev for ev in events if int(ev.get("affected_candidate_count", "0") or 0) > 0]
     completeness_status = str(appm_summary.get("appm_evidence_completeness", "")).upper()
-    if b2m or jak1 or jak2 or hla_loh_top:
-        overall = "HIGH"
-    elif material_events:
-        overall = "MEDIUM"
-    elif events or completeness_status == "LOW":
-        overall = "REVIEW_REQUIRED"
-    elif appm_unassessed:
-        overall = "INCONCLUSIVE"
-    else:
-        overall = "LOW"
     summary.update({
         "n_peptides_affected_by_hla_loh": str(len(hla_loh_affected)),
         "n_top_peptides_affected_by_hla_loh": str(len(hla_loh_top)),
         "n_mhc_i_peptides_affected_by_b2m": str(len(b2m_affected)),
         "n_top_mhc_i_peptides_affected_by_b2m": str(len(b2m_top)),
         "escape_burden_summary": f"hla_loh={len(hla_loh_affected)};b2m_mhc_i={len(b2m_affected)};top_hla_loh={len(hla_loh_top)};top_b2m={len(b2m_top)}",
-        "overall_immune_escape_risk": overall,
+        "overall_immune_escape_risk": _overall_escape_risk(
+            b2m=b2m,
+            jak1=jak1,
+            jak2=jak2,
+            hla_loh_top_count=len(hla_loh_top),
+            material_event_count=len(material_events),
+            event_count=len(events),
+            completeness_status=completeness_status,
+            appm_unassessed=appm_unassessed,
+            no_direct_escape_inputs=no_direct_escape_inputs,
+            appm_gene_status_present=bool(appm_gene_status),
+        ),
     })
 
     paths = {
