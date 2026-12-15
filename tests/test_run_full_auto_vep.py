@@ -12,9 +12,9 @@ def test_vcf_has_csq_annotations_plain_file_with_gz_suffix(tmp_path):
     # plain file with a .gz suffix is still read.
     vcf.write_text(
         '##fileformat=VCFv4.2\n'
-        '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence">\n'
+        '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|WildtypeProtein">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t100\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant\n",
+        "chr1\t100\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|A\n",
         encoding="utf-8",
     )
 
@@ -38,9 +38,9 @@ def test_auto_annotates_unannotated_variant_peptide_vcf(tmp_path, monkeypatch):
         out = Path(kwargs["output_vcf"])
         out.write_text(
             '##fileformat=VCFv4.2\n'
-            '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence">\n'
+            '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|WildtypeProtein">\n'
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            "chr1\t10\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant\n",
+            "chr1\t10\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|A\n",
             encoding="utf-8",
         )
         return {"annotated_vcf": str(out), "command": "vep mock"}
@@ -99,9 +99,9 @@ extract_appm_from_vcf = false
         out = Path(kwargs["output_vcf"])
         out.write_text(
             '##fileformat=VCFv4.2\n'
-            '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence">\n'
+            '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|WildtypeProtein">\n'
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            "chr1\t10\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant\n",
+            "chr1\t10\t.\tA\tT\t.\tPASS\tCSQ=T|missense_variant|A\n",
             encoding="utf-8",
         )
         return {"annotated_vcf": str(out), "command": "vep mock"}

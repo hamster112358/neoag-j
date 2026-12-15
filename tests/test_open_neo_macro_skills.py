@@ -1407,11 +1407,15 @@ def _automatic_plan_inputs(tmp_path: Path) -> tuple[dict[str, object], Path, Pat
     spechla_db = tmp_path / "spechla_db"; spechla_db.mkdir()
     hla_la_graph = tmp_path / "hla_la_graph"; hla_la_graph.mkdir()
     purple_ref = tmp_path / "purple_reference"; purple_ref.mkdir()
+    hmf_bin = tmp_path / "HMFTOOLS" / ".conda" / "bin"
+    hmf_bin.mkdir(parents=True, exist_ok=True)
+    for name in ("amber", "cobalt", "purple"):
+        (hmf_bin / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     tools = tmp_path / "tools.json"
     tools.write_text(json.dumps({"tools": {
         "samtools": {"executable": "/bin/true"},
         "facets": {"executable": "/bin/true"}, "sequenza": {"executable": "/bin/true"},
-        "spechla": {"executable": "/bin/true"}, "purple": {"executable": "/bin/true"},
+        "spechla": {"executable": "/bin/true"}, "purple": {"executable": str(hmf_bin / "purple")},
         "optitype": {"executable": "/bin/true"}, "hla_la": {"executable": "/bin/true"},
         "lohhla": {"executable": "/bin/true"}, "netmhcpan": {"executable": "/bin/true"},
         "mhcflurry": {"executable": "/bin/true"}, "netmhcstabpan": {"executable": "/bin/true"},
