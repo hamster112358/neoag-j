@@ -462,7 +462,12 @@ def _novel_sequence_requirement(row: Mapping[str, Any], *, track: str) -> Requir
         boundary_position = _raw(row, "junction_position_in_peptide_1based") or _raw(row, "junction_offset_in_peptide")
         left_peptide = _raw(row, "fusion_left_peptide")
         right_peptide = _raw(row, "fusion_right_peptide")
-        if not (boundary_position and left_peptide and right_peptide):
+        # A junction that falls inside a codon makes the residue at the seam
+        # chimeric, so a window may begin with it and carry zero residues
+        # strictly 5' of the junction. boundary_position 0 with an empty left
+        # flank is then a complete mapping, not a missing one (N-17).
+        no_five_prime_residue = boundary_position in {"0", "0.0"}
+        if not (boundary_position and (left_peptide or no_five_prime_residue) and right_peptide):
             return _assessment("novel_sequence", "Candidate peptide contains the event-derived novel sequence", NEGATIVE, "SC_FUSION_BOUNDARY_MAPPING_INCOMPLETE", "Fusion peptide was labelled junction-spanning but residue-level left/right boundary mapping is incomplete", fields, fatal_if_negative=True)
     if explicit_novel is True or mutation_positions:
         return _assessment("novel_sequence", "Candidate peptide contains the event-derived novel sequence", SUPPORTED, "SC_NOVEL_SEQUENCE_PRESENT", f"contains_novel={explicit_novel}; mutation_positions={mutation_positions}", fields, fatal_if_negative=True)
