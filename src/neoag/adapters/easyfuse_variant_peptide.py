@@ -260,16 +260,30 @@ def select_fusion_peptide_context(row: dict[str, str]) -> dict[str, Any]:
     fp_bp_raw = first(row, ["fusion_protein_sequence_bp", "fusion_protein_bp"], "")
     neo_bp_raw = first(row, ["neo_peptide_sequence_bp"], "")
 
-    def _bp_int(raw: str) -> int | None:
+    def _bp_parts(raw: str) -> tuple[int, int] | None:
+        """Split an EasyFuse breakpoint into (whole residues, base offset).
+
+        Upstream EasyFuse writes ``((n_nt - frame) * 10 // 3) / 10``
+        (fusionannotation/src/result_handler.py), i.e. x.0 when the junction
+        falls between codons and x.3 / x.6 when it falls after the first /
+        second base of codon x. The whole part is therefore the same seam
+        residue index in all three cases; only the fractional digit says
+        whether that residue is chimeric.
+        """
         if not str(raw).strip():
             return None
         try:
-            return int(float(raw))
+            value = float(raw)
         except (TypeError, ValueError):
             return None
+        whole = int(value)
+        tenths = round((value - whole) * 10)
+        return whole, (tenths if tenths in (3, 6) else 0)
 
-    fp_bp = _bp_int(fp_bp_raw)
-    neo_bp = _bp_int(neo_bp_raw)
+    fp_parts = _bp_parts(fp_bp_raw)
+    neo_parts = _bp_parts(neo_bp_raw)
+    fp_bp = fp_parts[0] if fp_parts else None
+    neo_bp = neo_parts[0] if neo_parts else None
     if fusion_protein and fp_bp is not None and 0 < fp_bp < len(fusion_protein):
         # Cross-check the two coordinate spaces when BOTH carry a valid
         # breakpoint: the neo window is by construction a slice of the fusion
@@ -282,6 +296,7 @@ def select_fusion_peptide_context(row: dict[str, str]) -> dict[str, Any]:
             "sequence": fusion_protein,
             "context": "fusion_protein",
             "bp_pos": fp_bp,
+            "junction_in_codon": bool(fp_parts and fp_parts[1]),
             "status": "CONTEXT_FUSION_PROTEIN",
             "ambiguous_coordinates": "yes" if ambiguous else "no",
             "detail": (
@@ -299,6 +314,7 @@ def select_fusion_peptide_context(row: dict[str, str]) -> dict[str, Any]:
             "sequence": neo,
             "context": "neo_peptide",
             "bp_pos": neo_bp,
+            "junction_in_codon": bool(neo_parts and neo_parts[1]),
             "status": "CONTEXT_NEO_FALLBACK",
             "ambiguous_coordinates": "no",
             "detail": (
@@ -311,6 +327,7 @@ def select_fusion_peptide_context(row: dict[str, str]) -> dict[str, Any]:
         "sequence": "",
         "context": "",
         "bp_pos": 0,
+        "junction_in_codon": False,
         "status": "CONTEXT_INVALID",
         "ambiguous_coordinates": "no",
         "detail": (
@@ -326,8 +343,18 @@ def sliding_fusion_neo_peptides(
     lengths: tuple[int, ...],
     *,
     bp_pos: int = 0,
+    junction_in_codon: bool = False,
 ) -> list[dict[str, str]]:
-    """8–11 aa windows on the selected fusion peptide context sequence."""
+    """8–11 aa windows on the selected fusion peptide context sequence.
+
+    ``bp_pos`` is the 0-based index of the seam residue: the first residue at
+    or after the nucleotide junction. A window straddles the junction when it
+    holds at least one residue before the seam and at least one at or after
+    it. When the junction falls *inside* a codon (``junction_in_codon``), the
+    seam residue is chimeric — encoded by bases from both transcripts — so a
+    window that begins with it already contains the junction even though it
+    has no residue strictly 5' of the seam.
+    """
     neo = str(neo_sequence or "").strip().upper()
     if not neo:
         return []
@@ -336,23 +363,27 @@ def sliding_fusion_neo_peptides(
         return []
 
     windows: list[dict[str, str]] = []
-    seen: set[str] = set()
+    # Dedup on the peptide alone must not discard a junction-spanning
+    # occurrence behind an earlier non-spanning duplicate of the same k-mer:
+    # a junction k-mer frequently also occurs away from the junction.  The
+    # first occurrence fixes the output order; a later spanning occurrence
+    # upgrades the record's classification in place (N-17).
+    position_of: dict[str, int] = {}
     for length in lengths:
         if length > len(neo):
             continue
         for start in range(0, len(neo) - length + 1):
             peptide = neo[start : start + length]
-            if peptide in seen:
-                continue
-            seen.add(peptide)
             mut_pos = ""
             if bp_pos > 0:
                 rel = bp_pos - start
-                if 1 <= rel < length:
+                min_five_prime = 0 if junction_in_codon else 1
+                if min_five_prime <= rel < length:
                     mut_pos = str(rel)
-            left = peptide[:int(mut_pos)] if mut_pos else ""
-            right = peptide[int(mut_pos):] if mut_pos else ""
-            windows.append({
+            spanning = mut_pos != ""
+            left = peptide[:int(mut_pos)] if spanning else ""
+            right = peptide[int(mut_pos):] if spanning else ""
+            rec = {
                 "mutant_peptide": peptide,
                 "wildtype_peptide": "",
                 "peptide_length": str(length),
@@ -362,11 +393,17 @@ def sliding_fusion_neo_peptides(
                 "junction_position_in_peptide_1based": mut_pos,
                 "fusion_left_peptide": left,
                 "fusion_right_peptide": right,
-                "fusion_junction_display": f"{left}|{right}" if left and right else "",
-                "fusion_peptide_classification": "JUNCTION_SPANNING" if left and right else "NOT_JUNCTION_SPANNING",
-                "crosses_junction": "yes" if left and right else "no",
-                "contains_novel_aa": "yes" if left and right else "no",
-            })
+                "fusion_junction_display": f"{left}|{right}" if spanning else "",
+                "fusion_peptide_classification": "JUNCTION_SPANNING" if spanning else "NOT_JUNCTION_SPANNING",
+                "crosses_junction": "yes" if spanning else "no",
+                "contains_novel_aa": "yes" if spanning else "no",
+            }
+            idx = position_of.get(peptide)
+            if idx is None:
+                position_of[peptide] = len(windows)
+                windows.append(rec)
+            elif rec["mutation_position_in_peptide"] and not windows[idx]["mutation_position_in_peptide"]:
+                windows[idx] = rec
     return windows
 
 
@@ -497,9 +534,12 @@ def easyfuse_row_to_variant_peptide_rows(
         dedup_per_event=peptide_cfg.dedup_per_event,
         isoform_strategy=peptide_cfg.isoform_strategy,
     )
-    windows = sliding_fusion_neo_peptides(peptide_context, lengths, bp_pos=bp_pos)
+    windows = sliding_fusion_neo_peptides(
+        peptide_context, lengths, bp_pos=bp_pos,
+        junction_in_codon=bool(ctx.get("junction_in_codon")),
+    )
     if peptide_cfg.junction_only:
-        windows = [w for w in windows if w.get("mutation_position_in_peptide")]
+        windows = [w for w in windows if w.get("mutation_position_in_peptide", "") != ""]
 
     out: list[dict[str, str]] = []
     for win_idx, win in enumerate(windows, start=1):
